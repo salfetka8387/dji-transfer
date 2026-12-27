@@ -42,7 +42,7 @@ Each queue job tracks its entries and progress in the private state directory. T
 
 A regular job exposes its stage and work units. An optional ordered batch supplies an additional local journal, source manifest and process offsets. The observer keeps separate logical byte weights for original files and archive parts so ZIP overhead cannot inflate the total. It retains recent samples across brief gaps and displays a stale state when measurements stop. Day totals come from the records assigned to that capture date.
 
-The Desktop observer is deliberately separated from deletion decisions. It cannot prove remote integrity. The private scripts used to drive a particular Telegram window are excluded. A portable, account-independent receipt adapter is an open project task.
+The Desktop observer is deliberately separated from deletion decisions. It cannot prove remote integrity. The private scripts used to drive a particular Telegram window are excluded. The optional saved.swift helper reads the visible Saved Messages window, checks complete file groups and uses named Save As controls. Its accessibility permissions belong to each Mac. Desktop uploads, including split recordings, keep a separate ticket for each group until that group has its own receipt. A restart never replays UI control requests.
 
 ## Safe changes
 

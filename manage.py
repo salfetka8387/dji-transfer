@@ -27,7 +27,7 @@ APP = HOME / "Applications" / "DJI Transfer.app"
 ORIGIN = "http://127.0.0.1:17846"
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 RUNTIME = ("cloud.py desktop.py dji_transfer.py live_progress.py manage.py pipeline.py "
-           "server.py start.py storage.py transfers.py requirements.txt web/index.html "
+           "server.py start.py storage.py transfers.py saved.swift requirements.txt web/index.html "
            "web/app.js web/style.css web/icon.svg").split()
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

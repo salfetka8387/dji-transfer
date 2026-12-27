@@ -51,11 +51,19 @@ The installer selects the highest published release and gives it a private Pytho
 
 A second Mac gets the app and its development history. Its local catalog starts independently. See [moving between Macs](docs/SETUP.md#two-macs) for archive access, code changes and the limits of Desktop handoff.
 
+## Queue a day without waiting between albums
+
+Choose **Upload all to TG**. DJI first copies missing files from the camera to the Mac. Send the prepared group as documents to Saved Messages with grouping enabled. Click **Sent · prepare next group** as soon as Telegram accepts it. Each recording retains its own parts, LRF and receipt. The queue reports card copies, remaining bytes and groups awaiting a check.
+
+On a supported Mac, show the entire requested group in Saved Messages. DJI compares every displayed name and size, the group layout and both delivery marks. It attempts to add 📺 when the corresponding reaction is visible. If recognition is unavailable, the review checklist stays open. [Desktop permissions and limits](docs/WORKFLOW.md#desktop-assistance)
+
+**Moving to another Mac?** In the Telegram panel choose **Save DJI index**. Transfer that private JSON file separately and choose **Import DJI index** on the other Mac. You can also import a Telegram Desktop JSON export of Saved Messages. An imported listing carries names, dates and sizes only. Keep it private.
+
 ## Restore one shooting day
 
 Choose **Download day** below the Telegram count. Check the day, number of available files and free space. The destination is **`~/Downloads/DJI/YYYY-MM-DD/`**. Check that a full day fits, including temporary volumes.
 
-- **Telegram Desktop** · Start the watch in DJI. In Saved Messages download the listed documents to Downloads or Downloads/Telegram Desktop in any order. DJI extracts each recording as its parts and sidecars arrive. The queue lists missing attachments and shows how many files have been restored.
+- **Telegram Desktop** · Open Saved Messages at the correct day and choose **Download via Desktop**. Keep Telegram in front while DJI uses Save As. You can also start the watch and download attachments manually to Downloads or Downloads/Telegram Desktop in any order. DJI extracts each recording as its parts and sidecars arrive. The queue lists missing attachments and shows how many files have been restored.
 - **Connected API** · After indexing Saved Messages, the queue can fetch the documents directly. It keeps sidecars and checks stored digests when available.
 - **Existing edits** · A different file at the destination stops that restore. The queue preserves downloaded parts and existing output.
 

@@ -1,5 +1,15 @@
 # Release notes
 
+## Keep the next album moving · 0.1
+
+- After sending a group in Telegram Desktop, prepare the next recording while the first uploads. Every group keeps a separate, durable receipt and its own temporary files.
+- See per-day bytes left, submitted groups, copied card files, measured progress and checked files. A read offset never certifies delivery.
+- On supported Macs, check visible Saved Messages albums against names, sizes and double delivery marks. Add 📺 when the menu offers a recognized TV icon. Manual review remains available.
+- Start a recording or day download from Telegram Desktop and restore complete recordings in Downloads. Space checks cover attachments and extraction.
+- Export a private DJI index for another Mac or read a Saved Messages JSON export. A transferred index cannot authorize deletion. After deleting in Desktop, retire the listed entries from the local catalog.
+- Recognize newly arrived sidecars and reuse unchanged Downloads copies. Balance ZIP volumes across the 3.7–3.9 GB target range when a recording permits it.
+- Start with an idle queue before updating or rolling back. Keep the new release until any group submitted with it is confirmed.
+
 ## Verify at upload and follow removal in the background · 0.1
 
 - Save the local SHA-256 check when copying, uploading or restoring. Telegram Desktop now includes a checklist for names, sizes, grouping and delivery during the upload. Live API transfers verify received bytes.

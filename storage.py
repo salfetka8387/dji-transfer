@@ -435,12 +435,12 @@ class Library:
                 ):
                     states["mac"] = "yes"
                 original = next((n for n in main if ext(n) not in SIDES), None)
-                can_upload = not original or any(present(original, l) for l in ["mac", "work"])
+                can_upload = not original or any(present(original, l) for l in ["mac", "work", "export"])
                 can_restore = not original or present(original, "tg")
                 new = any(
                     any(present(n, l) for l in self.drives)
-                    and not any(present(n, l) for l in ["mac", "work", "tg"])
-                    for n in main
+                    and not any(present(n, l) for l in ["mac", "work", "export", "tg"])
+                    for n in fs
                 )
                 detail = [
                     dict(

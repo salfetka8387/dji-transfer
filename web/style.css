@@ -1248,3 +1248,12 @@ dialog footer button{white-space:normal;text-align:left}
   .removal {padding:10px 12px}
   .removal .between span {font-size:12px}
 }
+.batch-meter {margin:12px 0; padding:14px 16px; border:1px solid #dae7f8; background:#f5f9ff; border-radius:14px; font-size:14px; font-variant-numeric:tabular-nums}
+.batch-meter>.between {gap:6px;flex-wrap:wrap}
+.batch-meter .meter {height:6px; margin:10px 0}
+.batch-meter .small {font-size:12px; color:#51627b}
+.batch-meter details {max-height:160px; overflow:auto; margin-top:10px}
+.batch-meter summary {cursor:pointer;color:var(--blue)}
+.hold .actions button {white-space:normal}
+.batch-meter .card-ready {display:flex; align-items:center; gap:6px; color:#087b51; font-weight:550}
+.batch-meter .card-ready svg {width:16px; height:16px}

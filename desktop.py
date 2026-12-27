@@ -9,7 +9,7 @@ import zipfile
 from contextlib import ExitStack
 import subprocess
 from pathlib import Path
-from storage import check, sig, valid, need
+from storage import check, sig, valid, need, key
 
 DOWNLOADS = Path.home() / "Downloads"
 INBOX = DOWNLOADS / "Telegram Desktop"
@@ -196,3 +196,173 @@ def unpack_volumes(f, n, target, tmp, pulse):
         raise ValueError("Архив повреждён или неполон. Проверь все тома в «Избранном».")
     finally:
         out.unlink(missing_ok=True)
+
+
+def camera_document(n):
+    import re
+    return isinstance(n, str) and valid(n) and bool(re.fullmatch(
+        r"(?:CAM|DJI)_[A-Za-z0-9_-]+\.[a-zA-Z0-9]{2,8}(?:\.zip\.\d{3,})?", n, re.I))
+
+
+_compiler = threading.Lock()
+_bridge = None
+
+
+def helper_path():
+    """Build once per local service, outside the installed read-only release."""
+    import tempfile
+    global _bridge
+    with _compiler:
+        if _bridge is None:
+            directory = tempfile.TemporaryDirectory(prefix="dji-desktop-")
+            try:
+                subprocess.run(["/usr/bin/swiftc",str(Path(__file__).with_name("saved.swift")),
+                                "-o",str(Path(directory.name)/"bridge")], check=True,timeout=120,
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            except Exception:
+                directory.cleanup()
+                raise
+            _bridge = directory
+        return str(Path(_bridge.name)/"bridge")
+
+
+def native(action, names, anchors, j, pulse, sizes=None):
+    """Use Saved Messages controls only. No application session files or clipboard."""
+    import json
+    import select
+    from storage import folder
+
+    need(action in ("download","tag","check") and names and len(names) == len(set(names))
+         and all(camera_document(n) for n in [*names, *anchors]), "Проверь имена вложений.")
+    if action == "download":
+        folder(FALLBACK.parent.parent, FALLBACK.parent.name, FALLBACK.name)
+    params = dict(action=action, names=names, anchors=anchors, inbox=str(FALLBACK), sizes=sizes)
+    cmd = [helper_path()]
+    if action != "check":
+        subprocess.run(["/usr/bin/open", "-b", "com.tdesktop.Telegram"], check=True, timeout=10)
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          bufsize=0) as proc:
+        complete = set()
+        deadline = time.monotonic() + (100 if action=="check" else 180 + 10*len(names))
+        try:
+            proc.stdin.write(json.dumps(params).encode())
+            proc.stdin.close()
+            while time.monotonic() < deadline:
+                pulse("Сохранение вложений" if action == "download" else "Метка 📺", len(complete),len(names))
+                if not select.select([proc.stdout],[],[],.35)[0]:
+                    continue
+                line = proc.stdout.readline()
+                if not line:
+                    break
+                if line.startswith(b"ok "):
+                    idx = int(line[3:])
+                    if 0 <= idx < len(names):
+                        complete.add(names[idx])
+                        j["desktopCount"] = len(complete)
+                if line.startswith(b"stop "):
+                    break
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+        return complete
+
+
+def assist(engine, job, pulse):
+    from storage import BASE
+    from pipeline import RESERVE
+    import shutil
+
+    # The request is intentionally transient. A restart cannot replay UI actions.
+    with engine.lock:
+        mode = engine.assist.pop(job["id"], None)
+    if not mode or engine.lib.base != BASE:
+        return
+    job.pop("desktopNote",None)
+    job["desktopCount"] = 0
+    try:
+        if mode == "tag":
+            docs = job["outgoing"]["docs"]
+            names = [d["name"] for d in docs]
+            tagged = native("tag",names,names,job,pulse)
+            if not tagged:
+                job["desktopNote"] = "Поставь 📺 в «Избранном» вручную. Доставка сохранена."
+            else:
+                job["taggedGroups"] = job.get("taggedGroups",0) + 1
+            return
+        groups = {}
+        confirmed = set(job["done"])
+        with engine.lib.lock:
+            for i, (ident,n,loc,version) in enumerate(job["entries"]):
+                if loc != "tg" or i in confirmed:
+                    continue
+                remote = engine.lib.rows[ident]["files"][n][loc]
+                need(remote.get("complete") and key(remote) == version, "Источник изменился")
+                groups.setdefault(ident,[]).append(remote)
+        free = shutil.disk_usage(engine.temp).free - RESERVE
+        names, anchors = [], []
+        for files in groups.values():
+            docs = [d for f in files for d in f["parts"]]
+            missing = [d for d in docs if not local_part(d)]
+            if not missing:
+                continue
+            need(all(d.get("size",0)>0 for d in docs), "Проверь размеры вложений.")
+            need_bytes = sum(f["size"] for f in files) + sum(d["size"] for d in missing)
+            if need_bytes > free:
+                job["desktopNote"] = "Для всех вложений и распаковки нужно больше места. Выбери меньше записей."
+                break
+            free -= need_bytes
+            anchors.extend(d["name"] for d in docs)
+            names.extend(d["name"] for d in missing if not os.path.lexists(FALLBACK/d["name"]))
+        if names:
+            seen = native("download",names,anchors,job,pulse)
+            if len(seen) < len(names):
+                job["desktopNote"] = "Часть вложений не найдена. Открой нужный день в «Избранном» или сохрани файлы вручную."
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        job["desktopNote"] = ("Поставь 📺 в «Избранном» вручную. Доставка сохранена." if mode=="tag"
+                              else "Открой «Избранное» и разреши управление Mac. Можно скачать файлы вручную.")
+
+
+def inventory(lib):
+    """Portable hints, without paths, account identifiers, chat contents or receipts."""
+    with lib.lock:
+        return dict(format="dji-index-v1", files=[
+            dict(name=d["name"], size=d["size"], day=d["day"]) for d in lib.data["remote"]
+            if camera_document(d["name"]) and d["size"] > 0])
+
+
+def import_inventory(engine, items):
+    import datetime as dt
+    from storage import filedate
+    lib = engine.lib
+    with engine.lock, lib.lock:
+        need(not engine.deleting and not engine.active and
+             all(j["state"] in ("done","cancelled") for j in engine.jobs), "Дождись остановки передачи")
+        need(isinstance(items,list) and 0 < len(items) <= 7000, "Проверь список DJI.")
+        existing = {p["name"] for p in lib.data["remote"]}
+        protected = {p["name"].split(".zip.")[0] for p in lib.data["remote"]
+                     if p.get("id") or p.get("sha")}
+        additions = {}
+        for doc in items:
+            need(isinstance(doc,dict) and set(doc) == {"name","size","day"}, "Проверь список DJI.")
+            name, size = doc["name"],doc["size"]
+            need(camera_document(name) and type(size) == int and 0<size<=4_500_000_000 and
+                 isinstance(doc["day"],str), "Проверь список DJI.")
+            if name in existing or name.split(".zip.")[0] in protected:
+                continue
+            day = filedate(name,doc["day"])
+            try:
+                need(dt.date.fromisoformat(day).isoformat() == day,"Проверь список DJI.")
+            except ValueError:
+                raise ValueError("Проверь список DJI.")
+            record=dict(name=name,day=day,size=size)
+            need(additions.get(name,record)==record, "В списке есть конфликт размеров.")
+            additions[name]=record
+        if additions:
+            lib.data["remote"].extend(additions.values())
+            lib.commit()
+            lib.scan()
+        return dict(added=len(additions))

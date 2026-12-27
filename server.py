@@ -118,6 +118,10 @@ class Handler(BaseHTTPRequestHandler):
         lib = e.lib
         path = self.path
         ids = d.get("ids", [])
+        if path == "/inventory":
+            return desktop.inventory(lib)
+        if path == "/import-inventory":
+            return desktop.import_inventory(e, d.get("files"))
         if path == "/versions":
             return manage.available()
         if path == "/switch":
@@ -139,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/trip":
             lib.change_trip(d["days"], d["title"])
         elif path == "/add":
+            if d.get("assist") is True:
+                return dict(id=e.add(d["action"], ids, d.get("source"), assist=True))
             return dict(id=e.add(d["action"], ids, d.get("source")))
         elif path == "/control":
             e.control(d.get("id"), d["op"], d.get("packet"))
@@ -153,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
             job = next((j for j in e.jobs if j["id"] == d["id"] and j.get("outgoing")), None)
             need(job, "Нет подготовленных файлов")
             subprocess.run(["/usr/bin/open", str(pipeline.desk_folder(e, job))], check=True)
+        elif path == "/desktop-removal":
+            return e.plan(ids, ["tg"], desktop_receipt=True)
         elif path == "/plan":
             return e.plan(ids, d["locations"])
         elif path == "/delete":

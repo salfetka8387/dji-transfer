@@ -266,6 +266,10 @@ class Engine:
         from live_progress import ordered_proofs
         lib.ordered_proofs = ordered_proofs(lib.base, self.jobs)
         self.tokens = {}
+        self.readings = {}
+        self.assist = {}
+        self.observed = set()
+        self.rates = {}
         self.removal = None
         self.deleting = False
         self.active = None
@@ -285,6 +289,70 @@ class Engine:
 
     def start(self):
         threading.Thread(target=self.loop, daemon=True).start()
+        threading.Thread(target=self.measure, daemon=True, name="Telegram progress").start()
+
+        threading.Thread(target=self.observe, daemon=True, name="Visible album check").start()
+
+    def observe(self):
+        from storage import BASE
+        if self.lib.base != BASE:
+            return
+        while True:
+            time.sleep(5)
+            try:
+                self.observe_group()
+            except (ValueError, OSError, subprocess.SubprocessError):
+                continue
+
+    def observe_group(self):
+        # Read-only while looking for proof. Never activate a chat on a timer.
+        with self.lock:
+            pending = next((j for j in self.jobs if j["state"] == "waiting" and
+                j.get("wait",{}).get("stage") == "send" and
+                j.get("outgoing",{}).get("packet") in self.observed), None)
+            if not pending or self.active or self.deleting:
+                return
+            out = pending["outgoing"]
+            packet = out["packet"]
+            docs = out["docs"]
+            sizes = {d["name"]:d["size"] for d in docs}
+            if len(sizes) != len(docs):
+                return
+            pipeline.ensure_idle(self,pending)
+        matches = desktop.native("check",list(sizes),list(sizes),{},lambda *_: None,sizes)
+        if matches == set(sizes):
+            with self.lock:
+                if packet in self.observed and pending.get("outgoing") is out and not self.active:
+                    self.control(pending["id"], "audit", dict(packet=packet,tag=True,
+                                 checks=["files","groups","delivery"]))
+
+    def measure(self):
+        from live_progress import offsets, Rate
+        while True:
+            with self.lock:
+                paths = [(j["id"],d["name"],str(self.temp/(j["id"]+"-send")/d["name"]))
+                         for j in self.jobs if j.get("weights") and j["state"] not in ("cancelled","done")
+                         for packet in pipeline.packets(j) for d in packet["docs"]]
+            if paths:
+                try:
+                    observed = offsets()
+                    with self.lock:
+                        for ident, name, path in paths:
+                            if path in observed:
+                                counts = self.readings.setdefault(ident, {})
+                                counts[name] = max(counts.get(name, 0), observed[path])
+                        for j in self.jobs:
+                            if j["action"]!="archive" or not j.get("weights") or j["state"] in ("cancelled","done"):
+                                continue
+                            progress = pipeline.job_progress(j,self.readings.get(j["id"]))["meter"]
+                            recent, avg = self.rates.setdefault(j["id"], Rate()).update(time.time(),progress["at"])
+                            left = max(0,j["size"]-progress["at"])
+                            j["rate"] = dict(speed=recent, eta=round(left/avg) if left and avg and recent else None,
+                                             measured=time.time())
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+            time.sleep(3)
+
 
     def view(self):
         with self.lock:
@@ -300,10 +368,13 @@ class Engine:
                             "stop",
                             "createdFiles",
                             "outgoing",
+                            "submittedGroups",
+                            "weights",
+                            "tagRequests",
                             "verifiedParts",
                             "prepared",
                         )
-                    } | ({"restored": len(j["done"])} if j.get("downloadDay") else {}))
+                    } | pipeline.job_progress(j, self.readings.get(j["id"])))
                     for j in reversed(self.jobs)
                 ],
                 telegram=self.tg.status,
@@ -361,7 +432,7 @@ class Engine:
                     size += f["size"]
         return entries, size
 
-    def add(self, action, ids, source=None):
+    def add(self, action, ids, source=None, assist=False):
         with self.lock:
             need(not self.deleting, "Дождись окончания удаления")
             if action not in ("copy", "collect", "archive", "onmac", "dayrestore"):
@@ -387,7 +458,7 @@ class Engine:
             busy = {
                 tuple(x[:2])
                 for j in self.jobs
-                if j["state"] in ("queued", "running", "paused", "waiting")
+                if j["state"] not in ("done", "cancelled")
                 for x in j["entries"]
             }
             need(not any(tuple(x[:2]) in busy for x in entries), "Некоторые файлы уже в очереди")
@@ -409,6 +480,10 @@ class Engine:
                 name="",
                 created=int(time.time()),
             )
+            if action in ("archive","dayrestore","onmac","copy","collect"):
+                with self.lib.lock:
+                    j["weights"] = [[self.lib.rows[i]["day"], self.lib.rows[i]["files"][n][loc]["size"]]
+                                    for i,n,loc,_ in entries]
             if action == "dayrestore":
                 with self.lib.lock:
                     days = {self.lib.rows[e[0]]["day"] for e in entries}
@@ -416,12 +491,18 @@ class Engine:
                     j["downloadDay"] = next(iter(days))
                     if not all(self.lib.rows[i]["files"][n][loc].get("live") for i,n,loc,_ in entries):
                         j["transport"] = "desktop"
+            if assist:
+                need(action in ("dayrestore","onmac") and j["transport"] == "desktop"
+                     and any(e[2] == "tg" for e in entries), "Проверь источник загрузки.")
+                self.assist[j["id"]] = "download"
             self.jobs.append(j)
             self.persist()
             self.wake.set()
             return j["id"]
 
     def cleanup(self, j):
+        if j.get("submittedGroups") or j.get("outgoing", {}).get("submitted"):
+            return
         for p in self.temp.glob(j["id"] + "-*"):
             if p.is_file():
                 p.unlink()
@@ -454,11 +535,25 @@ class Engine:
                 state = j["state"]
                 if op in ("resume", "resend", "ack", "audit") and j.get("wait", {}).get("stage") == "ordered":
                     raise ValueError("Отправка уже идёт по порядку в Telegram Desktop.")
-                if op in ("resume", "resend", "ack", "audit") and state in ("error", "paused", "waiting"):
+                if op == "desktopDownload":
+                    need(j.get("transport")=="desktop" and j["state"]=="waiting" and
+                         j["action"] in ("dayrestore","onmac") and j.get("wait",{}).get("stage")=="inbox",
+                         "Статус задачи изменился")
+                    self.assist[j["id"]] = "download"
+                    j.pop("wait", None)
+                    j.update(state="queued", stop=None, error="", stage="В очереди")
+                elif op == "submitted":
+                    pipeline.submit_group(j, packet)
+                    self.observed.add(packet)
+                    j.pop("wait", None)
+                    j.update(state="queued", stop=None, error="", stage="В очереди")
+                elif op in ("resume", "resend", "ack", "audit") and state in ("error", "paused", "waiting"):
                     if op in ("ack", "audit"):
+                        tag = False
                         if op == "audit":
                             need(isinstance(packet, dict) and packet.get("checks") == ["files", "groups", "delivery"],
                                  "Сначала сверь имена, размеры, группы и доставку.")
+                            tag = packet.get("tag") is True
                             packet = packet.get("packet")
                         need(
                             state == "waiting"
@@ -470,6 +565,9 @@ class Engine:
                         pipeline.ensure_idle(self,j)
                         if op == "audit":
                             j["outgoing"]["auditedAt"] = int(time.time())
+                            if tag:
+                                self.assist[j["id"]] = "tag"
+                        self.observed.discard(packet)
                         j["outgoing"]["ack"] = True
                     if op == "resend":
                         need(j.get("outgoing"), "Нет подготовленных файлов")
@@ -478,6 +576,10 @@ class Engine:
                     j.pop("wait", None)
                     j.update(state="queued", stop=None, error="", stage="В очереди")
                 elif op in ("pause", "cancel") and state not in ("done", "cancelled"):
+                    need(op != "cancel" or not (j.get("submittedGroups") or
+                         j.get("outgoing", {}).get("submitted")), "Сначала подтверди отправленные группы.")
+                    self.assist.pop(ident, None)
+                    self.observed.difference_update(a["packet"] for a in pipeline.packets(j))
                     stop = "paused" if op == "pause" else "cancelled"
                     if state == "running":
                         j["stop"] = stop
@@ -536,7 +638,7 @@ class Engine:
                 if self.deleting or not self.lib.ready:
                     continue
                 sending = any(
-                    x.get("outgoing") and x["state"] in ("waiting", "paused", "error") for x in self.jobs
+                    (x.get("outgoing") or x.get("submittedGroups")) and x["state"] in ("waiting", "paused", "error") for x in self.jobs
                 )
                 j = next(
                     (
@@ -547,7 +649,7 @@ class Engine:
                             sending
                             and x["action"] == "archive"
                             and x["transport"] == "desktop"
-                            and not x.get("outgoing")
+                            and not x.get("outgoing") and not x.get("submittedGroups")
                         )
                     ),
                     None,
@@ -584,6 +686,10 @@ class Engine:
                     self.lib.warning = fail(e)
                 with self.lock:
                     self.active = None
+                    if status in ("done", "cancelled"):
+                        self.readings.pop(j["id"], None)
+                        self.rates.pop(j["id"], None)
+                        j.pop("rate",None)
                     j.update(state=status, error=error, speed=0)
                     j.pop("stop", None)
                     if status in ("done", "cancelled"):
@@ -608,6 +714,7 @@ class Engine:
 
         action = j["action"]
         if action in ("archive", "onmac", "dayrestore"):
+            desktop.assist(self, j, pulse)
             return await pipeline.run(self, j, pulse)
         async with contextlib.AsyncExitStack() as stack:
             client = None
@@ -650,7 +757,9 @@ class Engine:
                     self.persist()
                 self.lib.scan()
 
-    def deletion(self, ids, locations):
+    def deletion(self, ids, locations, desktop_receipt=False):
+        if desktop_receipt:
+            need(locations == ["tg"], "Выбери одно хранилище")
         receipts = []
         for ident in dict.fromkeys(ids):
             row = self.lib.rows.get(ident)
@@ -683,7 +792,11 @@ class Engine:
                     continue
                 for l, f in selected:
                     if l == "tg":
-                        need(self.tg.status == "ready" and f["live"], "Сначала подключи и обнови Telegram")
+                        if desktop_receipt:
+                            need(not f.get("live") and all(p.get("desktopAuditedAt") or p.get("desktopVerified")
+                                 for p in f["parts"]), "Сначала подключи и обнови Telegram")
+                        else:
+                            need(self.tg.status == "ready" and f["live"], "Сначала подключи и обнови Telegram")
                     else:
                         need(l in ["mac", "work", "export"] or l in self.lib.drives, "Носитель отключён")
                         check(f)
@@ -700,6 +813,7 @@ class Engine:
                             path=f.get("path"),
                             size=f["size"],
                             count=len(f.get("parts", [])) or 1,
+                            attachments=[d["name"] for d in f.get("parts",[])],
                         )
                     )
                 # A cached attachment or disconnected card never protects the final copy.
@@ -716,7 +830,7 @@ class Engine:
                 ):
                     survivors.append(fs["tg"])
                 if survivors and all(
-                    (f.get("path") or f.get("verified")) and f["size"] == survivors[0]["size"]
+                    (f.get("path") or f.get("verified") or desktop_receipt) and f["size"] == survivors[0]["size"]
                     for l, f in selected
                 ):
                     if "path" in survivors[0]:
@@ -727,10 +841,10 @@ class Engine:
         need(targets, "В выбранных местах нет этих файлов")
         return targets, last, detail, witnesses, key(receipts)
 
-    def plan(self, ids, locations, resume=None):
+    def plan(self, ids, locations, resume=None, desktop_receipt=False):
         with self.lock, self.lib.lock:
             need(not self.deleting and not self.active, "Дождись остановки передачи")
-            targets, last, detail, witnesses, receipt = self.deletion(ids, locations)
+            targets, last, detail, witnesses, receipt = self.deletion(ids, locations, desktop_receipt)
             now = time.monotonic()
             self.tokens = {k: v for k, v in self.tokens.items() if v["expires"] > now}
             token = secrets.token_urlsafe()
@@ -738,10 +852,10 @@ class Engine:
             self.tokens[token] = dict(
                 expires=now + 300, ids=list(ids), locations=list(locations),
                 identity=key([targets, last, witnesses, receipt]), last=bool(last),
-                total=len(detail), size=sum(d["size"] for d in detail),
+                total=len(detail), size=sum(d["size"] for d in detail), desktop_receipt=desktop_receipt,
                 day=next(iter(days)) if len(days) == 1 else None, resume=resume,
             )
-            return dict(token=token, last=last, detail=detail)
+            return dict(token=token, last=last, detail=detail, desktopReceipt=desktop_receipt)
 
     def delete(self, token, answer, background=False):
         """Accept confirmation once. No destructive operation is replayed on launch."""
@@ -749,9 +863,13 @@ class Engine:
             need(not self.deleting and not self.active, "Идёт передача. Дождись завершения.")
             ticket = self.tokens.pop(token, None)
             need(ticket and time.monotonic() < ticket["expires"], "Подтверди удаление заново")
-            need(answer == ("УДАЛИТЬ" if ticket["last"] else "ok"), "Нужно дополнительное подтверждение")
+            challenge = "УДАЛИТЬ" if ticket["last"] else "ok"
+            if ticket["desktop_receipt"]:
+                challenge = "desktop-removed:" + challenge
+            need(answer == challenge, "Нужно дополнительное подтверждение")
             self.deleting = True
             self.removal = dict(id=uuid.uuid4().hex, state="running", removed=0, error="",
+                                desktopReceipt=ticket["desktop_receipt"],
                                 **{k: ticket[k] for k in ("total", "size", "day", "locations")})
             if background:
                 worker = threading.Thread(target=self._execute_removal, args=(ticket, True),
@@ -781,10 +899,25 @@ class Engine:
                 # Refresh metadata only. Contents were checked during the transfer.
                 self.lib.scan()
                 with self.lib.lock:
-                    targets, last, _, witnesses, receipt = self.deletion(ticket["ids"], ticket["locations"])
+                    targets, last, _, witnesses, receipt = self.deletion(ticket["ids"], ticket["locations"], ticket["desktop_receipt"])
                     need(key([targets, last, witnesses, receipt]) == ticket["identity"],
                          "Копии изменились. Подтверди заново.")
-                if ticket["locations"] == ["staged"]:
+                if ticket["desktop_receipt"]:
+                    # The owner has already removed these documents in Desktop.
+                    # Only update the private inventory. Never drive destructive menu items.
+                    with self.lib.lock:
+                        gone = {key(p) for _, f in targets for p in f["parts"]}
+                        old = self.lib.data["remote"]
+                        kept = [doc for doc in old if key(doc) not in gone]
+                        need(len(old)-len(kept)==len(gone), "Копии изменились. Подтверди заново.")
+                        self.lib.data["remote"] = kept
+                        try:
+                            self.lib.commit()
+                        except Exception:
+                            self.lib.data["remote"] = old
+                            raise
+                    self._advance_removal(len(targets))
+                elif ticket["locations"] == ["staged"]:
                     remove_staging(targets, self._advance_removal)
                 else:
                     self._remove_files(targets, witnesses)

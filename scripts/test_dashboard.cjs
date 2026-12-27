@@ -73,3 +73,28 @@ test('delivery and verification count files separately, including each LRF exact
   clips[0].conflict=true
   assert.equal(removalReady(clips),false)
 })
+
+test('only DJI file metadata leaves a Saved Messages export',()=>{
+  const {parseIndex} = require('node:vm').runInNewContext(
+    source.slice(source.indexOf('function parseIndex('),source.indexOf('async function readIndex('))+';({parseIndex})')
+  const entry={type:"message",file_name:"CAM_20240515130101_0001_D.MP4.zip.002",
+        file_size:3701234567,date:"2024-05-15T10:00:00",text:"Private",from_id:"user"}
+  const user={type:"personal_chat",messages:[entry]}
+  const saved={type:"saved_messages",messages:[entry,{...entry,file_name:"other.txt"}]}
+  assert.equal(parseIndex(user).length,0)
+  const files=JSON.parse(JSON.stringify(parseIndex({chats:{list:[user,saved]}})))
+  assert.deepEqual(files,[{name:entry.file_name,size:entry.file_size,day:"2024-05-15"}])
+  assert.deepEqual(JSON.parse(JSON.stringify(parseIndex({format:'dji-index-v1',files}))),files)
+})
+
+test('regular day bar counts transfer offsets separately from delivery',()=>{
+  const helpers=source.slice(source.indexOf('function fileStatus('),source.indexOf('function livePanel('))
+  const {dayTransfer}=require('node:vm').runInNewContext(helpers+';({dayTransfer})',
+    {t:k=>k,icon:()=>'',meter:n=>'meter:'+n,amount:String,percentage:(n,total)=>100*n/total,sessionProgress:()=>null})
+  const data={action:'archive',state:'waiting',meter:{days:{shoot:{total:120,at:75}}}}
+  const html=dayTransfer('shoot',[{details:[{receiptChecked:true},{}]}],{tg:1,total:2},[data])
+  assert.match(html,/Осталось 45/)
+  assert.match(html,/62.5%/)
+  assert.match(html,/meter:0.625/)
+  assert.equal((html.match(/1<small>\/2/g)||[]).length,2)
+})

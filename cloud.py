@@ -26,10 +26,13 @@ def volume_bytes(size, target=3_800_000_000):
         return target
     if size <= 3_900_000_000:
         return max(size, target)
-    whole = size // target
-    block = 1_000_000
-    rounded = ((size + 4096 + whole * block - 1) // (whole * block)) * block
-    return rounded if target <= rounded <= 3_900_000_000 else target
+    # If possible, spread the last volume over the set. A 7.4 GB clip
+    # should not become one 3.8 GB piece and one 3.6 GB remainder.
+    maximum = 3_900_000_000
+    parts = (size + 4096 + maximum - 1) // maximum
+    if parts * 3_700_000_000 <= size <= parts * maximum - 4096:
+        return min(maximum, (size + 4096 + parts - 1) // parts)
+    return target
 
 
 def document(m, uid):

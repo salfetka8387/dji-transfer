@@ -66,8 +66,12 @@ class InterfaceTests(unittest.TestCase):
 
     def test_premium_volume_limits(self):
         self.assertEqual(volume_bytes(3_900_000_000), 3_900_000_000)
+        for n in (2,3,7,9,11):
+            size = n*3_730_000_000
+            limit = volume_bytes(size)
+            self.assertTrue(3_700_000_000 <= size-(n-1)*limit <= limit <= 3_900_000_000)
         self.assertLess(volume_bytes(3_900_000_001), 3_900_000_001)
         for size in range(0, 100_000_000_000, 43_111_111):
-            self.assertLessEqual(3_800_000_000, volume_bytes(size))
+            self.assertLessEqual(3_700_000_000, volume_bytes(size))
             self.assertLessEqual(volume_bytes(size), 3_900_000_000)
             self.assertEqual(volume_bytes(size, 1_900_000_000), 1_900_000_000)

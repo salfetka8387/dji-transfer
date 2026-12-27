@@ -27,7 +27,7 @@ Use the demo on port 17847 for UI work. It is read-only. Review the day cards, r
 
 - Preserve file identity checks, path restrictions and atomic installation. Keep sidecars associated. A matching basename cannot prove that two files are identical.
 - Distinguish queued documents, estimated bytes, confirmed recordings and restored hashes. Never infer verified delivery from a read offset, a UI progress percentage or an account label.
-- Deletion needs explicit intent for a particular scope. Preview the plan and recheck identity at execution. Retain the separate last-copy challenge. Never add cleanup to a background worker.
+- Deletion needs explicit intent for a particular scope. Preview the plan and recheck identity at execution. Retain the separate last-copy challenge. Never schedule unconfirmed cleanup in a background worker.
 - Preserve loopback binding, host checks, per-launch token and POST origin checks. Never log credentials, Telegram histories, request bodies or paths from a real library.
 - Read [architecture](docs/ARCHITECTURE.md) before changing persistence. Keep old metadata readable during downgrade. Test both activation and rollback.
 - Keep runtime paths in `manage.RUNTIME` in sync with imports and static assets. For new modules add an installer test. Changes should be safe on a clean account with no camera and no credentials.
@@ -37,6 +37,8 @@ Use the demo on port 17847 for UI work. It is read-only. Review the day cards, r
 Always verify Russian, English and Simplified Chinese together, including fixes outside the UI. Run `.venv/bin/python -B scripts/check_day.py` with Chrome and Playwright alongside the unit tests. Check visible text, button labels, tooltips, accessible names, dates, counters, warnings, errors and confirmation words. Check scrolling and footer visibility on narrow and wide screens. Add regression coverage in every locale for changed flows. Never publish a release with a failing locale check. Use synthetic fixtures for every destructive test.
 
 Keep day delivery and audit counters in original files, including sidecars. A ZIP set represents one original. A handoff or a manual delivery acknowledgment alone cannot enable removal. Require a completed check for every file in the selected scope at preview and at confirmation, including temporary files and cleanup during low-space transfers. Keep typed last-copy confirmation inside the final dialog.
+
+For Telegram Desktop, keep one recording per album. Preserve outstanding groups across restart. Test the Swift helper with --test and keep the native boundary mocked in destructive and transfer tests. Never publish a real window capture or a private index. Review the automatic receipt gate, fallback and checked handoff in all three languages. A cached index cannot authorize removal.
 
 ## Shipping
 

@@ -388,7 +388,7 @@ function folders() {
       const restore = available ? btn('restoreDay',t('Скачать день'),'download','download-day',d) : ''
       return `<article data-v="${d}" class="folder ${d === day ? 'chosen' : ''}">
         <button class="line open-day" data-act="day" data-v="${d}">${art(i)}<span><strong>${dayName(i + 1)}</strong><span class="meta">${date(d)}</span></span>${icon('next','right')}</button>
-        ${locationStrip(rows,restore,tally)}${dayTransfer(d,rows,tally)}</article>`
+        ${locationStrip(rows,restore,tally)}${dayTransfer(d,rows,tally,state.jobs)}</article>`
     })
     .join('')}</div>`
 }
@@ -418,6 +418,7 @@ function destination(r, action, status) {
       ? t('Текущее вложение ·') + ' ' + session.sending : t('Показать ход загрузки'))
   }
   const mac = action === 'onmac'
+  if (mac && !status && r.states.export && r.details.every(f=>f.places.includes('export'))) return badge('yes',t('Загрузки'))
   if (mac && !status) {
     const saved = stagedFor(r,state.jobs)
     const count = r.details.filter(f=>saved?.[f.name]).length
@@ -589,11 +590,21 @@ function fileStatus(kind,label,n,total) {
     aria-label="${hint} · ${t('Файлы')} · ${n} ${t('из')} ${total}">
     <i aria-hidden="true" style="--progress:${total?n/total*100:0}%">${complete?icon(kind==='delivery'?'tg':'check'):''}</i><span>${label}</span><b>${n}<small>/${total}</small></b></div>`
 }
-function dayTransfer(day, rows, tally) {
+function dayTransfer(day, rows, tally, jobs=[]) {
   const p = sessionProgress()
   const pending = p?.daily?.find(d => d.day === day && d.delivered < d.count)
   const checked = rows.flatMap(r=>r.details).filter(f=>f.receiptChecked).length
   let transfer = ''
+  const normal = jobs.filter(j=>j.action==='archive' && j.meter?.days?.[day] && !['done','cancelled'].includes(j.state))
+  if (!pending && normal.length) {
+    const stats=normal.map(j=>j.meter.days[day])
+    const total=stats.reduce((n,d)=>n+d.total,0)
+    const pos=stats.reduce((n,d)=>n+d.at,0)
+    const label=normal.every(j=>['paused','error'].includes(j.state)) ? t('На паузе') :
+      pos===total ? t('Ждём отметку') : t('Загрузка в Telegram')
+    transfer=`<div class="day-caption"><span>${icon('tg')} ${label}</span><b>${percentage(pos,total)}%</b></div>
+      ${meter(total?pos/total:0)}<div class="day-details">${t('Осталось')} ${amount(Math.max(0,total-pos))}</div>`
+  }
   if (pending) {
     const prior = p.daily.filter(d => d.day < day).reduce((n,d) => n+d.size, 0)
     const sent = pending.at ?? Math.min(pending.size, Math.max(pending.confirmed, p.telegram.at - prior, 0))
@@ -604,7 +615,7 @@ function dayTransfer(day, rows, tally) {
     transfer = `<div class="day-caption"><span>${icon('tg')} ${label}</span><b>${percentage(fraction,1)}%</b></div>
       ${meter(fraction)}<div class="day-details">${t('Осталось')} ${amount(left)}</div>`
   }
-  return `<div class="day-status ${pending?'transmitting':''}">${transfer}
+  return `<div class="day-status ${transfer?'transmitting':''}">${transfer}
       ${fileStatus('delivery',t('Доставлено'),tally.tg,tally.total)}
       ${fileStatus('audit',t('Сверено'),checked,tally.total)}
     </div>`
@@ -654,22 +665,23 @@ function waitActions(j) {
       <p>${t('Доставлено')} ${bytes(j.at || 0)} ${t('из')} ${bytes(j.size)}${t('. Осталось добавить вложений —')} ${w.remaining}.</p>
       ${files ? `<details><summary>${t('Вложения в Telegram')}</summary>${files}</details>` : ''}
       <div class="actions">${open}</div></div>`
+  const fetchDesktop = btn('desktopDownload',t('Скачать через Desktop'),'download','primary',j.id)
   if (w.stage === 'inbox' && j.downloadDay)
     return `<div class="hold"><b>${t('Скачай вложения из «Избранного»')}</b>
       <p>${t('Сохрани файлы в «Загрузки» или «Загрузки/Telegram Desktop» в любом порядке. DJI распакует каждую запись, как только получит все её части и сопутствующие файлы.')}</p>
       <details><summary>${t('Осталось скачать вложений')} · ${w.names.length}</summary>${files}</details>
-      <div class="actions">${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
+      <div class="actions">${fetchDesktop}${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
   if (w.stage === 'inbox')
-    return `<div class="hold"><b>${t('Скачай вложения из «Избранного»')}</b><p>${t('Сохрани их в «Загрузки / Telegram Desktop» или во «Входящие» DJI. Приложение продолжит автоматически, когда будут готовы все части.')}</p>${files}<div class="actions">${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
+    return `<div class="hold"><b>${t('Скачай вложения из «Избранного»')}</b><p>${t('Сохрани их в «Загрузки / Telegram Desktop» или во «Входящие» DJI. Приложение продолжит автоматически, когда будут готовы все части.')}</p>${files}<div class="actions">${fetchDesktop}${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
   if (w.stage === 'send' && w.submitted)
     return `<div class="hold"><b>${t('Передано в очередь Telegram ·')} ${w.names.length} ${t('вложений')}</b>
-    <p>${t('Оставь Telegram Desktop открытым. Дождись галочек у всех этих файлов в «Избранном». До подтверждения DJI сохранит временные копии и не будет отправлять их повторно.')}</p>
+    <p>${t('Открой группу целиком в «Избранном». DJI проверит имена, размеры и две галочки. Если распознавание недоступно, подтверди сверку вручную.')}</p>
     <details><summary>${t('Показать список')}</summary>${files}</details>
     <div class="actions">${open}${btn('sent',t('Сверить с «Избранным»'),'check','primary',j.id)}</div>
     <p class="muted small">${t('После подтверждения DJI продолжит со следующей записи. Повторно прикреплять эти файлы не нужно.')}</p></div>`
   if (w.stage === 'send')
-    return `<div class="hold"><b>${t('Отправь файлы в «Избранное»')}</b><p>${w.manual ? t('Не удалось открыть окно отправки. Нажми «Показать файлы» и перетащи их в «Избранное».') : t('В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».')} ${t('Отправь без сжатия.')}${w.groupItems || w.names.length > 1 ? ' ' + t('Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.') : ''} ${t('После загрузки сверь вложения здесь.')}</p>${files}
- <div class="actions">${btn('sent', t('Сверить с «Избранным»'), 'check', 'primary', j.id)}${btn('resend', t('Открыть в Telegram'), 'tg', 'light', j.id)}${btn('outbox', t('Показать файлы'), 'folder', 'soft', j.id)}</div>
+    return `<div class="hold"><b>${t('Отправь файлы в «Избранное»')}</b><p>${w.manual ? t('Не удалось открыть окно отправки. Нажми «Показать файлы» и перетащи их в «Избранное».') : t('В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».')} ${t('Отправь без сжатия.')}${w.groupItems || w.names.length > 1 ? ' ' + t('Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.') : ''} ${t('Следующую группу можно подготовить сразу после отправки. Сверка каждой группы остаётся обязательной.')} ${t('Автосверка и 📺 используют разрешения macOS на управление и запись экрана.')}</p>${files}
+ <div class="actions">${btn('submitted',t('Отправил · готовить дальше'),'next','primary',j.id+'|'+w.packet)}${btn('sent', t('Сверить с «Избранным»'), 'check', 'light', j.id)}${btn('resend', t('Открыть в Telegram'), 'tg', 'light', j.id)}${btn('outbox', t('Показать файлы'), 'folder', 'soft', j.id)}</div>
  <p class="muted small">${t('Для проверки по SHA-256 скачай отправленные вложения обратно в папку Telegram Desktop или во «Входящие» DJI и нажми «Сверить файлы».')}</p></div>`
   if (w.stage === 'space') {
     const candidates=state.items.filter(r=>w.cleanup.includes(r.id))
@@ -704,12 +716,33 @@ function sentReview(id) {
    <label class="check"><input type="checkbox" value="files">${t('Имена и размеры совпадают')}</label>
    <label class="check"><input type="checkbox" value="groups">${t('Все части и сопутствующие файлы на месте')}</label>
    <label class="check"><input type="checkbox" value="delivery">${t('Все вложения отмечены как доставленные')}</label>
- </div>`,
+ </div>
+ <label class="check"><input type="checkbox" id="tagTv" checked>${t('Поставить 📺 этой группе через Telegram Desktop')}</label>`,
     btn('audit', t('Подтвердить сверку'), 'check', 'primary', id).replace('<button ','<button disabled '),
   )
   modal.querySelector('.audit-checks').onchange=()=>{
     modal.querySelector('[data-act=audit]').disabled=modal.querySelectorAll('.audit-checks input:checked').length!==3
   }
+}
+function jobMeter(j) {
+  const m=j.meter
+  if (!m || j.state==='cancelled') return ''
+  const total=j.size, sent=m.at
+  const ratio=total?Math.min(1,sent/total):0
+  const left=Math.max(0,total-sent)
+  const label=j.action==='archive' ? (sent>=total && m.complete<j.total ? t('Ждём отметку') : t('До конца передачи')) : t('Осталось')
+  const groups=m.pending.flatMap(g=>g.names.map(n=>`<div class="transferName">${esc(n)}</div>`)).join('')
+  const time=j.rate?.eta && Date.now()/1000-j.rate.measured<15 && !['paused','error'].includes(j.state) ? ' · '+duration(j.rate.eta) : ''
+  return `<div class="batch-meter">
+    <div class="between"><b>${label} · ${amount(left)}${time}</b><b>${percentage(sent,total)}%</b></div>
+    ${meter(ratio)}
+    <div class="between small"><span>${t('Завершено файлов')} · ${m.complete}/${j.total}</span>
+      ${m.card?'<span>'+t('С карты на Mac')+' · '+m.copied+'/'+m.card+'</span>':''}</div>
+    ${m.card && m.card===m.copied && j.state!=='done'?'<p class="card-ready">'+icon('check')+' '+t('Все файлы этой задачи скопированы с карты')+'</p>':''}
+    ${j.taggedGroups?'<span class="small">📺 '+t('Групп с меткой')+' · '+j.taggedGroups+'</span>':''}
+    ${m.submitted?'<details><summary>'+t('Групп на сверке')+' · '+m.submitted+'</summary>'+groups+'</details>':''}
+    ${j.desktopNote?'<p class="warn">'+esc(message(j.desktopNote))+'</p>':''}
+  </div>`
 }
 function queuePage() {
   return `<div class="between"><h1>${t('Очередь')}</h1>${btn('clear', t('Убрать завершённые'), '', 'soft')}</div><p class="sub">${t('Передачи продолжаются после закрытия вкладки.')}</p>${
@@ -720,11 +753,12 @@ function queuePage() {
         if (j.live && (finished || j.wait?.stage === 'ordered')) return livePanel(j.live)
         let progress = j.amount ? j.at / j.amount : 0
         return `<div class="job"><div class="between"><h3>${actions[j.action]}</h3><span class="muted">${{ done: t('Готово'), waiting: j.wait?.stage === 'ordered' ? t('Передача') : t('Ждёт действия'), paused: t('Пауза'), cancelled: t('Отменено'), queued: t('В очереди'), running: t('Выполняется'), error: t('Ошибка') }[j.state]}</span></div>
- ${j.downloadDay?'<p>~/Downloads/DJI/'+esc(j.downloadDay)+'/</p><p class="restored">'+t('Восстановлено файлов')+' · '+j.restored+' / '+j.total+'</p>'+meter(j.restored/j.total):''}
+ ${jobMeter(j)}
+ ${j.downloadDay?'<p>~/Downloads/DJI/'+esc(j.downloadDay)+'/</p><p class="restored">'+t('Восстановлено файлов')+' · '+j.restored+' / '+j.total+'</p>'+(j.meter?'':meter(j.restored/j.total)):''}
  <p>${j.downloadDay && !running ? '' : esc(j.state === 'waiting' || finished ? (j.record || j.name).replace(/\.LRF$/i, '') : j.name)}</p>${j.error ? `<p class="red">${esc(message(j.error))}</p>` : ''}
- ${running ? `${meter(progress)}<p class="muted small">${esc(message(j.stage))} · ${j.total ? j.index + ' ' + t('из') + ' ' + j.total : t('Найдено') + ' ' + j.at} ${j.amount ? ' · ' + Math.floor(progress * 100) + '%' : ''} ${j.speed && j.amount ? ' · ' + bytes(j.speed) + t('/с') : ''}</p>` : ''}
+ ${running ? `${meter(progress)}<p class="muted small">${esc(message(j.stage))} · ${j.total ? j.index + ' ' + t('из') + ' ' + j.total : t('Найдено') + ' ' + j.at} ${j.amount ? ' · ' + Math.floor(progress * 100) + '%' : ''} ${j.speed && j.amount && !['Сохранение вложений','Метка 📺'].includes(j.stage) ? ' · ' + bytes(j.speed) + t('/с') : ''}</p>` : ''}
  ${waitActions(j)}
- <div class="actions">${finished || j.wait?.stage === 'ordered' ? '' : btn(j.state === 'queued' || running ? 'pause' : 'resume', j.state === 'queued' || running ? t('Пауза') : j.state === 'waiting' && j.wait.stage === 'send' ? t('Сверить файлы') : j.state === 'waiting' && j.wait.stage === 'space' ? t('Место освобождено') : t('Продолжить'), j.state === 'queued' || running ? 'pause' : 'play', 'light', j.id) + btn('cancel', t('Отменить'), '', 'red', j.id)}<span class="grow"></span><small>${j.size ? bytes(j.size) + ' · ' : ''}${new Date(j.created * 1000).toLocaleTimeString(locale)}</small></div></div>`
+ <div class="actions">${finished || j.wait?.stage === 'ordered' ? '' : btn(j.state === 'queued' || running ? 'pause' : 'resume', j.state === 'queued' || running ? t('Пауза') : j.state === 'waiting' && j.wait.stage === 'send' ? t('Сверить файлы') : j.state === 'waiting' && j.wait.stage === 'space' ? t('Место освобождено') : t('Продолжить'), j.state === 'queued' || running ? 'pause' : 'play', 'light', j.id) + (j.meter?.submitted?'':btn('cancel', t('Отменить'), '', 'red', j.id))}<span class="grow"></span><small>${j.size ? bytes(j.size) + ' · ' : ''}${new Date(j.created * 1000).toLocaleTimeString(locale)}</small></div></div>`
       })
       .join('') ||
     '<div class="empty">' +
@@ -756,7 +790,7 @@ function include(r, act, f) {
   if (r.conflict) return false
   if (act === 'onmac' || act === 'archive') {
     const card = (v) => v.places.some((x) => x in state.drives && (!view.startsWith('sd') || x === view))
-    const local = (v) => v.places.some((x) => x === 'mac' || x === 'work')
+    const local = (v) => v.places.some((x) => x === 'mac' || x === 'work' || x === 'export')
     const main = r.details.find((v) => v.name === r.name)
     if (main && !local(main) && !card(main) && !main.remoteComplete) return false
     if (act === 'archive') return !liveRow(r) && !f.remoteComplete && (local(f) || card(f))
@@ -811,7 +845,7 @@ async function submitRemoval(token,answer) {
 function removalPanel(job) {
   if(!job) return ''
   const running = job.state==='running'
-  const title = running ? t('Удаление файлов') : job.state==='error' ? t('Удаление остановлено') : t('Удаление завершено')
+  const title = job.desktopReceipt && job.state!=='error' ? t('Обновление списка Telegram') : running ? t('Удаление файлов') : job.state==='error' ? t('Удаление остановлено') : t('Удаление завершено')
   const percent=job.total ? Math.floor(100*job.removed/job.total) : 0
   const where=job.locations.map(loc).join(', ')
   const close=running?'':btn('dismissRemoval','','close','muted',job.id,t('Закрыть'))
@@ -819,7 +853,7 @@ function removalPanel(job) {
   return `<section class="removal ${job.state}">
     <div class="between"><strong>${title}</strong><b>${percent}%</b>${close}</div>
     <div class="between"><span>${job.day ? date(job.day,true)+' · ' : ''}${esc(where)}</span>
-      <span>${t('Удалено')} ${job.removed}/${job.total}</span></div>
+      <span>${job.desktopReceipt?t('Убрано из списка'):t('Удалено')} ${job.removed}/${job.total}</span></div>
     <div class="removal-bar" role="progressbar" aria-label="${title}" aria-valuenow="${job.removed}" aria-valuemin="0" aria-valuemax="${job.total}">
       <i style="width:${percent}%"></i></div>
     ${detail ? '<small>'+esc(detail)+'</small>' : ''}</section>`
@@ -922,6 +956,41 @@ function info(id) {
  <div class="options">${locations.map((l) => btn('finder', esc(loc(l)) + ' ' + t('в Finder'), 'folder', 'soft', l)).join('')}${r.conflict ? '' : ops([r], true)}</div>`,
   )
 }
+function parseIndex(doc) {
+  if (doc?.format==='dji-index-v1' && Array.isArray(doc.files))
+    return doc.files.map(({name,day,size})=>({name,day,size}))
+  const chats=[doc,...(Array.isArray(doc?.chats?.list)?doc.chats.list:[])]
+  const saved=chats.filter(c=>c?.type==='saved_messages' && Array.isArray(c.messages))
+  if (saved.length!==1) return []
+  return saved[0].messages.flatMap(m=>{
+    const name=m.file_name || (typeof m.file==='string'?m.file.split('/').pop():'')
+    if (!/^(?:CAM|DJI)_[a-z0-9_-]+\.[a-z0-9]{2,8}(?:\.zip\.\d{3,})?$/i.test(name) ||
+        !(m.file_size>0) || !Number.isSafeInteger(m.file_size)) return []
+    return [{name,size:m.file_size,day:String(m.date||'').slice(0,10)}]
+  })
+}
+async function readIndex(input) {
+  const source=input.files[0]
+  if (!source) return
+  try {
+    if (source.size>67108864) throw Error()
+    const files=parseIndex(JSON.parse(await source.text()))
+    if (!files.length || files.length>7000 || !input.isConnected || !modal.open) throw Error()
+    dialog(t('Добавить список DJI'),`<p>${t('Вложений в списке')} · ${files.length}</p>
+      <p>${t('Добавятся только новые имена, даты и размеры. Сверки и разрешения на удаление не переносятся.')}</p>
+      <div class="flow">${files.map(f=>'<div class="file">'+esc(f.name)+'<small>'+bytes(f.size)+'</small></div>').join('')}</div>`,
+      '<button class="primary" id="acceptIndex">'+t('Добавить список DJI')+'</button>')
+    $('#acceptIndex').onclick=async function() {
+      this.disabled=true
+      try {
+        const result=await api('/import-inventory',{files})
+        modal.close()
+        await reload(true)
+        notify(t('Добавлено вложений')+' · '+result.added)
+      } catch (e) {this.disabled=false;notify(e.message)}
+    }
+  } catch { notify(t('Проверь список DJI.')) }
+}
 function telegramDialog() {
   if (state.telegram === 'ready') return connect()
   dialog(
@@ -930,7 +999,10 @@ function telegramDialog() {
  <p><b>${t('Скачать на Mac')}</b><br>${t('Загрузи перечисленные в очереди вложения из «Избранного». DJI найдёт их в «Загрузки / Telegram Desktop» или во «Входящих» и распакует ZIP.')}</p>
  <p><b>${t('Файлы Telegram Premium · до 3,9 ГБ каждый')}</b></p>
  <p><b>${t('Загрузить в Telegram')}</b><br>${t('Выбери «Избранное», отправь как файл и дождись окончания отправки. Вернись в очередь DJI для подтверждения.')}</p>
- <div class="actions">${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}${btn('desktop', t('Открыть Telegram'), 'tg', 'primary')}</div>`,
+ <div class="actions">${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}${btn('desktop', t('Открыть Telegram'), 'tg', 'primary')}</div>
+ <p><b>${t('Медиатека на другом Mac')}</b><br>${t('Открой список DJI с другого Mac или экспорт «Избранного» в формате JSON. Список содержит имена и даты съёмки. Храни его отдельно от GitHub.')}</p>
+ <div class="actions">${btn('exportIndex',t('Сохранить список DJI'),'download','light')}
+ ${btn('importIndex',t('Добавить список DJI'),'folder','soft')}<input hidden type="file" id="indexFile" accept=".json"></div>`,
     '',
     btn('advanced', t('Настроить Telegram API'), '', 'blue small'),
   )
@@ -987,7 +1059,7 @@ function transfer(action) {
   const fromTG = (f) => !f.places.some((l) => l in state.drives) && f.remoteComplete
   const n = sum(relevant)
   const toStage = archive
-    ? sum(relevant.filter((f) => !f.places.some((l) => ['work', 'mac'].includes(l))))
+    ? sum(relevant.filter((f) => !f.places.some((l) => ['work', 'mac', 'export'].includes(l))))
     : n
   const extra = archive
     ? Math.min(3.9e9, Math.max(0, ...relevant.map((f) => f.size)))
@@ -1016,7 +1088,8 @@ function transfer(action) {
     !archive && low
       ? btn('fit', t('Подобрать группу'), '', 'soft', action) +
           (offer ? btn('serial', t('По очереди в Telegram'), '', 'primary') : '')
-      : btn('enqueue', t('В очередь'), '', 'primary', action),
+      : (desktop && action==='onmac' && relevant.some(fromTG) ? btn('desktopMac',t('Скачать через Desktop'),'download','primary',action) : '')+
+          btn('enqueue', t('В очередь'), '', 'primary', action),
   )
 }
 function inventory(rows) {
@@ -1045,7 +1118,8 @@ function dayLocation(value) {
     removeButton(rows,'planDay'))
   const body=audit+list
   if (desktop) return dialog(title,body+'<p>'+t('В режиме Desktop удали выбранные сообщения в самом «Избранном». Прямое удаление доступно после подключения Telegram API и обновления списка.')+'</p>',
-    btn('desktop',t('Открыть Telegram'),'tg','primary'))
+    btn('desktop',t('Открыть Telegram'),'tg','primary')+
+    (files.every(f=>!f.remoteLive) ? removeButton(rows,'reportRemoval',d,' · Telegram Desktop','danger') : ''))
   const actions=options.map(l=>removeButton(rows,'planDay',d+'|'+l,options.length>1?' · '+esc(loc(l)):'','danger')).join('')
   const scope=options.length===1 ? '<p class="scope">'+esc(loc(options[0]))+' · '+files.length+' · '+bytes(sum(files))+'</p>' : ''
   dialog(title,audit+scope+list,actions)
@@ -1056,7 +1130,7 @@ function restoreDay(d) {
   const direct=state.telegram==='ready' && files.every(f=>f.remoteLive)
   const size=sum(files)
   const count=rows.reduce((n,r)=>n+r.details.length,0)
-  const required=direct ? size+Math.max(0,...files.filter(f=>f.parts>1).map(f=>f.size)) : size
+  const required=direct ? size+Math.max(0,...files.filter(f=>f.parts>1).map(f=>f.size)) : 2*size
   const attachments=files.flatMap(f=>f.attachments||[])
   const names=!direct && attachments.length ? '<div class="flow">'+attachments.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>' : fileList(files)
   const space=required+536870912>state.mac.free
@@ -1066,8 +1140,10 @@ function restoreDay(d) {
     (files.length!==count?'<p class="warn">'+t('Часть файлов отсутствует в Telegram. В очередь попадут только полные комплекты частей.')+'</p>':'')+
     (space?'<p class="warn">'+t('На весь день места не хватает. Загрузка остановится перед записью, которая не помещается.')+'</p>':'')+
     '<p>'+(direct?t('DJI скачает файлы из «Избранного» через Telegram API.'):t('В Telegram Desktop скачай указанные вложения из «Избранного» в «Загрузки» или «Загрузки/Telegram Desktop». Для ZIP потребуется место и под части, и под видео.'))+'</p>'+
+    (direct?'':'<p>'+t('Разреши управление Mac и оставь «Избранное» открытым на нужной дате. DJI сохранит вложения во «Входящие» и распакует их в «Загрузки».')+'</p>')+
     '<p>'+t('Все части ZIP соберутся автоматически. Исходные вложения и существующие файлы останутся на месте.')+'</p>'+names,
-    btn('startDay',direct?t('Скачать день'):t('Ждать файлы и распаковать'),'download','primary',d))
+    (direct?'':btn('desktopDay',t('Скачать через Desktop'),'download','primary',d))+
+    btn('startDay',direct?t('Скачать день'):t('Ждать файлы и распаковать'),'download',direct?'primary':'light',d))
 }
 
 function chooseRemoval() {
@@ -1142,13 +1218,33 @@ async function versions() {
 async function doAction(a, v) {
   if (a === 'dayLocation') return dayLocation(v)
   if (a === 'restoreDay') return restoreDay(v)
-  if (a === 'startDay') {
+  if (a === 'startDay' || a === 'desktopDay') {
     const ids=dayItems(v).filter(r=>r.details.some(f=>f.remoteComplete)).map(r=>r.id)
-    await api('/add',{action:'dayrestore',ids})
+    await api('/add',{action:'dayrestore',ids,assist:a==='desktopDay'})
     modal.close()
     await reload(true)
     switchView('queue')
     return
+  }
+  if (a === 'reportRemoval') {
+    const rows=dayItems(v)
+    if (!removalReady(rows)) throw Error(removalReason(rows))
+    plan=await api('/desktop-removal',{ids:rows.map(r=>r.id)})
+    plan.day=v
+    const danger=plan.last.length>0
+    const names=plan.detail.flatMap(f=>f.attachments)
+    dialog(t('Удаление в Telegram Desktop'),
+      '<p><b>'+date(v,true)+' · '+t('Вложений в списке')+' · '+names.length+'</b></p>'+
+      (danger?'<p class="warn">'+t('Для')+' '+plan.last.length+' '+t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')+'</p>':'')+
+      '<p>'+t('Удали перечисленные вложения в «Избранном». Подтверди здесь только после удаления всей группы. DJI обновит список на этом Mac.')+'</p>'+
+      '<div class="flow">'+names.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>'+
+      (danger?'<label>'+t('Введи УДАЛИТЬ, чтобы подтвердить')+'<input id="answer" autocomplete="off" spellcheck="false"></label>':''),
+      btn('desktop',t('Открыть Telegram'),'tg','soft')+btn('confirmReport',t('Я удалил в Telegram'),'check','danger'))
+  }
+  if (a === 'confirmReport') {
+    if (!plan?.desktopReceipt) throw Error(t('Проверь список заново'))
+    if (plan.last.length && $('#answer')?.value!==t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
+    await submitRemoval(plan.token,'desktop-removed:'+(plan.last.length?'УДАЛИТЬ':'ok'))
   }
   if (a === 'planDay') {
     const [d,l]=v.split('|')
@@ -1285,9 +1381,10 @@ async function doAction(a, v) {
     await api('/dismiss-removal',{id:v})
     await reload(true)
   }
-  if (a === 'enqueue' || a === 'sync') {
+  if (a === 'enqueue' || a === 'sync' || a === 'desktopMac') {
     await api('/add', {
       action: a === 'sync' ? 'sync' : v,
+      assist: a==='desktopMac',
       ids:
         a === 'sync' ? [] : [...sel].filter((id) => state.items.some((r) => r.id === id && eligible(r, v))),
       source: view.startsWith('sd') ? view : null,
@@ -1298,6 +1395,21 @@ async function doAction(a, v) {
     switchView('queue')
   }
   if (a === 'telegram') telegramDialog()
+  if (a === 'exportIndex') {
+    const data=await api('/inventory',{})
+    const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
+    const anchor=document.createElement('a')
+    anchor.href=url
+    anchor.download='DJI-Index.json'
+    anchor.click()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }
+  if (a === 'importIndex') {
+    const input=$('#indexFile')
+    input.value=''
+    input.onchange=()=>readIndex(input)
+    input.click()
+  }
   if (a === 'advanced') connect()
   if (['inbox', 'desktop', 'outbox'].includes(a)) await api('/' + a, { id: v })
   if (a === 'login') {
@@ -1310,10 +1422,15 @@ async function doAction(a, v) {
     } else connect(r.step)
   }
 
+  if (a === 'submitted') {
+    const [id, packet]=v.split('|')
+    await api('/control',{id,op:'submitted',packet})
+    await reload(true)
+  }
   if (a === 'sent') sentReview(v)
   if (a === 'audit') {
     const checks=[...modal.querySelectorAll('.audit-checks input:checked')].map(i=>i.value)
-    await api('/control',{op:'audit',id:v,packet:{packet:confirmationPacket,checks}})
+    await api('/control',{op:'audit',id:v,packet:{packet:confirmationPacket,checks,tag:!!$('#tagTv')?.checked}})
     modal.close()
     await reload(true)
   }
@@ -1323,7 +1440,7 @@ async function doAction(a, v) {
     await submitRemoval(spaceRequest.token,'ok')
     spaceRequest = null
   }
-  if (['pause', 'resume', 'resend', 'ack', 'cancel', 'clear'].includes(a)) {
+  if (['pause', 'resume', 'resend', 'ack', 'cancel', 'clear','desktopDownload'].includes(a)) {
     await api('/control', { op: a, id: v, packet: a === 'ack' ? confirmationPacket : undefined })
     if (a === 'ack') modal.close()
     await reload(true)
@@ -1417,6 +1534,43 @@ poll()
 function translationCatalog() {
   // Russian source labels map to English and Simplified Chinese. Keep user data separate.
   return new Map([
+    ["Все файлы этой задачи скопированы с карты",["All files for this job have been copied from the card","此任务的所有文件已从存储卡复制完成"]],
+    ["Удаление в Telegram Desktop",["Removal in Telegram Desktop","在 Telegram 桌面版中删除"]],
+    ["Я удалил в Telegram",["I removed these in Telegram","我已在 Telegram 中删除"]],
+    ["Обновление списка Telegram",["Telegram index update","更新 Telegram 清单"]],
+    ["Убрано из списка",["Removed from index","已从清单中移除"]],
+    ["Удали перечисленные вложения в «Избранном». Подтверди здесь только после удаления всей группы. DJI обновит список на этом Mac.",["Remove the listed attachments in Saved Messages. Confirm here only after removing the entire group. DJI will update the index on this Mac.","请在收藏夹删除列出的附件，整组删除完毕后再在此确认。DJI 将更新本机清单。"]],
+    ["Проверь список DJI.",["Check the DJI index.","请检查 DJI 清单。"]],
+    ["В списке есть конфликт размеров.",["File sizes conflict in the index.","清单中的文件大小存在冲突。"]],
+    ["Медиатека на другом Mac",["Library on another Mac","另一台 Mac 上的媒体库"]],
+    ["Добавить список DJI",["Import DJI index","导入 DJI 清单"]],
+    ["Сохранить список DJI",["Save DJI index","保存 DJI 清单"]],
+    ["Добавлено вложений",["Attachments added","已添加的附件"]],
+    ["Вложений в списке",["Indexed attachments","清单中的附件"]],
+    ["Добавятся только новые имена, даты и размеры. Сверки и разрешения на удаление не переносятся.",["Only new names, dates and sizes are imported. Verification and deletion permissions stay on the original Mac.","仅导入新的文件名、日期及大小。核对记录和删除权限保留在原来的 Mac 上。"]],
+    ["Открой список DJI с другого Mac или экспорт «Избранного» в формате JSON. Список содержит имена и даты съёмки. Храни его отдельно от GitHub.",["Use an index from another Mac or a Saved Messages JSON export. The index contains filenames and shooting dates. Keep it out of GitHub.","请选择另一台 Mac 上的 DJI 清单，或从收藏夹导出的 JSON 文件。清单包含文件名和拍摄日期，请勿上传至 GitHub。"]],
+    ["Открой группу целиком в «Избранном». DJI проверит имена, размеры и две галочки. Если распознавание недоступно, подтверди сверку вручную.",["Show the entire group in Saved Messages. DJI checks names, sizes and double ticks. Confirm manually if recognition is unavailable.","请在收藏夹中显示整组附件。DJI 会核对文件名、大小和双勾标记。若无法识别，请手动确认。"]],
+    ["Автосверка и 📺 используют разрешения macOS на управление и запись экрана.",["Automatic checks and 📺 require macOS Accessibility and Screen Recording access.","自动核对和 📺 标签需要 macOS 辅助功能及屏幕录制权限。"]],
+    ["Завершено файлов",["Files completed","已完成文件"]],
+    ["Поставить 📺 этой группе через Telegram Desktop",["Tag this group with 📺 using Telegram Desktop","通过 Telegram 桌面版为这组文件添加 📺 标签"]],
+    ["Скачать через Desktop",["Download via Desktop","通过桌面版下载"]],
+    ["Отправил · готовить дальше",["Sent · prepare next group","已发送 · 准备下一组"]],
+    ["Следующую группу можно подготовить сразу после отправки. Сверка каждой группы остаётся обязательной.",["You can prepare the next group as soon as you send this one. Check each group after delivery.","发送后即可准备下一组。每组送达后都需要核对。"]],
+    ["Групп с меткой",["Tagged groups","已标记组数"]],
+    ["Групп на сверке",["Groups awaiting verification","待核对组数"]],
+    ["С карты на Mac",["Card to Mac","存储卡到 Mac"]],
+    ["До конца передачи",["Remaining to transfer","剩余传输量"]],
+    ["Разреши управление Mac и оставь «Избранное» открытым на нужной дате. DJI сохранит вложения во «Входящие» и распакует их в «Загрузки».",["Allow Accessibility on your Mac and open Saved Messages at the date you need. DJI saves attachments in its inbox and restores the files to Downloads.","请在 Mac 上允许辅助功能，并在收藏夹中打开所需日期。DJI 会将附件保存到收件箱并解压到下载文件夹。"]],
+    ["Проверь имена вложений.",["Check the attachment names.","请检查附件名称。"]],
+    ["Проверь размеры вложений.",["Check the attachment sizes.","请检查附件大小。"]],
+    ["Сохранение вложений",["Saving attachments","正在保存附件"]],
+    ["Метка 📺",["Tag 📺","标签 📺"]],
+    ["Сначала подтверди отправленные группы.",["Confirm the submitted groups first.","请先确认已发送的文件组。"]],
+    ["Проверь источник загрузки.",["Check the download source.","请检查下载来源。"]],
+    ["Поставь 📺 в «Избранном» вручную. Доставка сохранена.",["Add 📺 manually in Saved Messages. Delivery is recorded.","请在收藏夹中手动添加 📺 标签。已记录送达状态。"]],
+    ["Для всех вложений и распаковки нужно больше места. Выбери меньше записей.",["The attachments and extraction need more space. Choose fewer recordings.","保存附件及解压需要更多空间。请选择较少的素材。"]],
+    ["Часть вложений не найдена. Открой нужный день в «Избранном» или сохрани файлы вручную.",["Some attachments could not be found. Open the correct date in Saved Messages or save the files manually.","未找到部分附件。请在收藏夹打开相应日期，或手动保存文件。"]],
+    ["Открой «Избранное» и разреши управление Mac. Можно скачать файлы вручную.",["Open Saved Messages and grant Accessibility access on your Mac. Manual download is also available.","请打开收藏夹并在 Mac 上允许辅助功能，也可以手动下载。"]],
     ["Сверены имена, размеры в Telegram, группы и доставка. Побайтовая проверка требует скачивания.", ["Checked names, displayed sizes, groups and delivery. A byte comparison requires downloading the attachments.", "已核对名称、Telegram 显示的大小、分组与送达状态。逐字节比对需要下载附件。"]],
     ["Загрузки", ["Downloads", "下载"]],
     ["Скачать день", ["Download day", "下载当天素材"]],

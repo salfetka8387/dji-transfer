@@ -422,3 +422,200 @@ class PipelineTests(unittest.TestCase):
             self.e.delete(ticket["token"], "ok")
         self.assertEqual(self.e.view()["removal"]["removed"], 0)
         self.assertEqual(len(list(self.dcim.iterdir())), 2)
+
+    def submit(self):
+        self.e.control(self.job["id"], "submitted", self.job["wait"]["packet"])
+
+    def audit(self):
+        self.e.control(self.job["id"], "audit",
+                       dict(packet=self.job["wait"]["packet"], checks=["files","groups","delivery"]))
+
+    def test_continue_sending_before_first_delivery_retains_all_files(self):
+        second = self.make(2)
+        j = self.add("archive", self.first, second)
+        self.run_worker("send")
+        first_ticket = j["wait"]["packet"]
+        self.submit()
+        self.run_worker("send")
+        self.assertEqual(len(self.batches),2)
+        self.assertNotEqual(j["wait"]["packet"],first_ticket)
+        self.assertTrue(all(p.exists() for b in self.batches for p in b))
+        self.assertEqual(j["done"],[])
+        self.assertFalse(self.lib.data["remote"])
+        with self.assertRaises(ValueError):
+            self.e.control(j["id"],"submitted",first_ticket)
+        with self.assertRaises(ValueError):
+            self.e.control(j["id"],"cancel")
+        with self.assertRaises(ValueError):
+            self.e.plan([self.first], ["sdtest"])
+        self.submit()
+        self.run_worker("send")
+        self.assertEqual(j["wait"]["packet"],first_ticket)
+        self.assertTrue(j["wait"]["submitted"])
+        self.assertEqual(self.e.view()["jobs"][0]["meter"]["submitted"],2)
+        self.assertEqual(self.e.view()["jobs"][0]["meter"]["copied"],4)
+        self.card.rename(self.root/"detached")
+        self.lib.scan()
+        self.e = Engine(self.lib)
+        self.job = self.e.jobs[-1]
+        self.assertEqual(self.e.observed,set())
+        self.audit()
+        self.run_worker("send")
+        self.assertEqual(len(self.batches),2)
+        self.assertEqual(self.e.view()["jobs"][0]["meter"]["complete"],2)
+        self.audit()
+        self.run_worker()
+        self.assertEqual(len(self.batches),2)
+        self.assertTrue(all(f["receiptChecked"] for r in self.lib.view()["items"] for f in r["details"]))
+        self.assertEqual(len(list(self.lib.root.rglob("*.MP4"))),2)
+        self.assertEqual(len(list((self.root/"detached"/"DCIM").iterdir())),4)
+
+    def test_observer_needs_every_document_and_matching_packet(self):
+        j = self.add("archive",self.first)
+        self.run_worker("send")
+        self.submit()
+        self.run_worker("send")
+        names = j["wait"]["names"]
+        attempted = [set(names[:-1]), set(names)]
+        with patch.object(desktop,"native",side_effect=attempted):
+            self.e.observe_group()
+            self.assertEqual(j["state"],"waiting")
+            self.assertFalse(self.lib.data["remote"])
+            self.e.observe_group()
+        self.assertEqual(self.e.assist[j["id"]],"tag")
+        self.run_worker()
+        self.assertTrue(all(f["receiptChecked"] for f in self.lib.view()["items"][0]["details"]))
+
+    def test_submitted_packets_not_reading_offsets_control_progress(self):
+        j = self.add("archive",self.first)
+        self.run_worker("send")
+        self.submit()
+        self.run_worker("send")
+        self.e.readings[j["id"]] = {n: 10**9 for n in j["wait"]["names"]}
+        meter = self.e.view()["jobs"][0]["meter"]
+        self.assertEqual(meter["at"],j["size"])
+        self.assertEqual(meter["complete"],0)
+        self.assertEqual(meter["days"]["2024-04-25"]["at"],j["size"])
+        self.assertFalse(self.lib.data["remote"])
+        with self.assertRaises(ValueError):
+            self.e.plan([self.first],["mac"])
+
+    def test_native_restore_targets_from_catalog_once_and_never_deletes(self):
+        self.audited_upload()
+        j = self.add("dayrestore", self.first)
+        self.e.assist[j["id"]] = "download"
+        targets = {n.name for n in self.batches[0]}
+        with patch("storage.BASE",self.root), patch.object(desktop,"native",return_value=targets) as helper:
+            desktop.assist(self.e,j,lambda *_: None)
+            desktop.assist(self.e,j,lambda *_: None)
+            helper.assert_called_once()
+            self.assertEqual(set(helper.call_args.args[1]),targets)
+            self.assertEqual(helper.call_args.args[0],"download")
+        self.assertEqual(len(list(self.dcim.iterdir())),2)
+        self.assertEqual(j["done"],[])
+
+    def test_not_enough_space_for_both_download_and_unzip(self):
+        self.audited_upload()
+        j = self.add("dayrestore",self.first)
+        self.e.assist[j["id"]] = "download"
+        with patch("storage.BASE",self.root), patch.object(desktop,"native") as helper, patch.object(
+                shutil,"disk_usage",return_value=shutil._ntuple_diskusage(0,0,pipeline.RESERVE+j["size"])):
+            desktop.assist(self.e,j,lambda *_: None)
+            helper.assert_not_called()
+            self.assertIn("места",j["desktopNote"])
+        self.assertEqual(j["done"],[])
+
+    def test_new_sidecar_and_exported_copy(self):
+        from storage import sig
+        p = next(self.dcim.glob("*.MP4"))
+        export = self.root / p.name
+        shutil.copyfile(p,export)
+        self.lib.data["exports"] = {str(export):dict(name=p.name,day="2024-04-25",sig=sig(export))}
+        self.lib.scan()
+        self.assertTrue(self.lib.view()["items"][0]["new"])
+        download = pipeline.selection(self.e,"onmac",[self.first])[0]
+        self.assertEqual([row[1] for row in download],[p.with_suffix(".LRF").name])
+        upload = pipeline.selection(self.e,"archive",[self.first])[0]
+        self.assertEqual([row[2] for row in upload],["export","sdtest"])
+        self.add("onmac",self.first)
+        self.run_worker()
+        self.assertFalse(self.lib.view()["items"][0]["new"])
+
+    def test_many_volumes_can_be_queued_without_duplication(self):
+        with patch.object(pipeline,"LIMIT",18000):
+            j=self.add("archive",self.first)
+            self.run_worker("send")
+            self.submit()
+            self.run_worker("send")
+            self.assertEqual([len(g) for g in self.batches],[10,2])
+            self.assertEqual(len(set(p.name for g in self.batches for p in g)),12)
+            self.submit()
+            self.run_worker("send")
+            self.audit()
+            self.run_worker("send")
+            self.audit()
+            self.run_worker()
+            self.assertEqual(len(self.batches),2)
+            self.assertEqual(len(j["done"]),2)
+
+    def test_portable_index_contains_no_authority_or_paths(self):
+        self.audited_upload()
+        data = desktop.inventory(self.lib)
+        self.assertTrue(data["files"])
+        self.assertTrue(all(set(d) == {"name","day","size"} for d in data["files"]))
+        unchanged = self.lib.data["remote"][:]
+        self.assertEqual(desktop.import_inventory(self.e,data["files"]),{"added":0})
+        self.assertEqual(unchanged,self.lib.data["remote"])
+        extra = dict(name="CAM_20240424123000_0042_D.OSV",day="2024-04-24",size=200)
+        for invalid in (dict(extra, desktopAuditedAt=1234), dict(extra,name="../secret.MP4"),
+                        dict(extra,size=-1), dict(extra,name="clip.MOV"),dict(extra,size=201)):
+            with self.assertRaises(ValueError):
+                desktop.import_inventory(self.e,[extra,invalid])
+            self.assertEqual(unchanged,self.lib.data["remote"])
+        self.assertEqual(desktop.import_inventory(self.e,[extra]),{"added":1})
+        remote = next(r for r in self.lib.view()["items"] if r["day"]=="2024-04-24")
+        self.assertFalse(remote["details"][0]["receiptChecked"])
+        with self.assertRaises(ValueError):
+            self.e.plan([remote["id"]],["tg"],desktop_receipt=True)
+
+    def test_desktop_report_requires_distinct_confirmation_and_only_retires_receipts(self):
+        self.audited_upload()
+        with self.assertRaises(ValueError):
+            self.e.plan([self.first],["tg","mac"],desktop_receipt=True)
+        with self.assertRaises(ValueError):
+            self.e.plan([self.first],["tg"])
+        report = self.e.plan([self.first],["tg"],desktop_receipt=True)
+        self.assertTrue(report["desktopReceipt"])
+        self.assertFalse(report["last"])
+        with self.assertRaises(ValueError):
+            self.e.delete(report["token"],"ok")
+        self.assertTrue(self.lib.data["remote"])
+        ticket = self.e.plan([self.first], ["tg"],desktop_receipt=True)
+        with patch.object(self.e.tg,"remove",side_effect=AssertionError("no client access")):
+            self.e.delete(ticket["token"],"desktop-removed:ok")
+        self.assertTrue(self.e.removal["desktopReceipt"])
+        self.assertEqual(self.e.removal["removed"],2)
+        self.assertFalse(self.lib.data["remote"])
+        self.assertEqual(len(list(self.dcim.iterdir())),2)
+        self.assertEqual(len([p for p in self.lib.root.rglob("*") if p.is_file()]),2)
+
+    def test_last_desktop_copy_requires_word(self):
+        self.audited_upload()
+        ticket = self.e.plan([self.first], ["mac","sdtest"])
+        self.e.delete(ticket["token"],"УДАЛИТЬ")
+        ticket = self.e.plan([self.first], ["tg"],desktop_receipt=True)
+        self.assertEqual(len(ticket["last"]),2)
+        with self.assertRaises(ValueError):
+            self.e.delete(ticket["token"],"desktop-removed:ok")
+        self.assertTrue(self.lib.data["remote"])
+
+    def test_first_day_first_and_no_orphan_sidecar_when_eleven_documents(self):
+        second = self.make(2)
+        with patch.object(pipeline,"LIMIT",20000):
+            j=self.add("archive",second,self.first)
+            self.run_worker("send")
+            self.assertEqual(j["outgoing"]["docs"][0]["record"],self.first)
+            self.submit()
+            self.run_worker("send")
+            self.assertEqual([len(p) for p in self.batches],[9,2])
+            self.assertTrue(self.batches[-1][-1].name.endswith(".LRF"))

@@ -18,7 +18,7 @@ ALBUM_LIMIT = 10
 
 
 def source_for(v, drives, action, source=None):
-    local = next((l for l in ("mac", "work") if l in v), None)
+    local = next((l for l in ("mac", "work", "export") if l in v), None)
     card = next(
         (l for l in drives if (not source or l == source) and l in v and not v[l].get("offline")), None
     )
@@ -49,6 +49,7 @@ def selection(engine, action, ids, source=None):
                 (
                     "mac" in v
                     or "work" in v
+                    or "export" in v
                     or source_for(v, lib.drives, action, source)
                     or v.get("tg", {}).get("complete")
                 )
@@ -64,6 +65,9 @@ def selection(engine, action, ids, source=None):
                     continue
                 answer.append([ident, n, l, fingerprint(v[l], l)])
                 total += v[l]["size"]
+    if action == "archive":
+        # Preserve main/sidecar ordering within each recording.
+        answer.sort(key=lambda e: (lib.rows[e[0]]["day"], lib.rows[e[0]]["stem"]))
     return answer, total
 
 
@@ -72,7 +76,7 @@ def batch_space(engine, entries, action, limit, j):
     size = 0
     for ident, n, l, _ in entries:
         f = engine.lib.rows[ident]["files"][n][l]
-        if action == "dayrestore" or (l not in ("work", "mac") and "mac" not in engine.lib.rows[ident]["files"][n]):
+        if action == "dayrestore" or (l not in ("work", "mac", "export") and "mac" not in engine.lib.rows[ident]["files"][n]):
             size += f["size"]
         if action == "archive" and not delivered(j, ident, n):
             extra = max(extra, min(f["size"], volume_bytes(f["size"], limit)))
@@ -92,8 +96,7 @@ def safe_claim(engine, j, ident):
         return False
     for n, f in mac.items():
         tg = row["files"][n].get("tg", {})
-        # In desktop mode also require a connected camera. The normal deletion path
-        # verifies its full contents again before unlinking the managed Mac copy.
+        # Desktop-only receipts need a connected card with the saved identity.
         if not tg.get("verified") and not any(l in row["files"][n] for l in engine.lib.drives):
             return False
     return True
@@ -162,6 +165,34 @@ def ensure_idle(engine,j):
 def check_album(docs):
     need(0 < len(docs) <= ALBUM_LIMIT, "Проверь количество вложений в группе.")
     need(len({d["record"] for d in docs}) == 1, "Разные записи нужно отправлять отдельными группами.")
+
+
+def packets(job):
+    return job.get("submittedGroups", []) + ([job["outgoing"]] if job.get("outgoing") else [])
+
+
+def queued_docs(job):
+    return {key([d["record"], d["name"]]): d for album in job.get("submittedGroups", [])
+            for d in album["docs"]}
+
+
+def submit_group(j, token):
+    """Keep the whole packet on disk until its own delivery is confirmed."""
+    out = j.get("outgoing") or {}
+    need(j.get("state") == "waiting" and j.get("wait", {}).get("stage") == "send"
+         and token and out.get("packet") == token and not out.get("submitted")
+         and not out.get("ack") and not out.get("retry"), "Статус задачи изменился")
+    check_album(out["docs"])
+    out["submitted"] = True
+    j.setdefault("submittedGroups", []).append(j.pop("outgoing"))
+
+
+def review_oldest(engine, j):
+    if j.get("submittedGroups"):
+        with engine.lock:
+            j["outgoing"] = j["submittedGroups"].pop(0)
+            engine.persist()
+        waiting_send(engine, j)
 
 
 def waiting_send(engine, j):
@@ -264,7 +295,19 @@ def delivered_sha(j, ident, n, sha):
     return docs
 
 
-def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch):
+def group_limit(lib, group, j):
+    count = 0
+    for _, (ident, name, loc, _) in group:
+        size = lib.rows[ident]["files"][name][loc]["size"]
+        limit = volume_bytes(size, LIMIT)
+        count += 1 if size<=limit else (size+4096+limit-1)//limit
+    count -= sum(d["record"] == group[0][1][0] for d in
+                 [*queued_docs(j).values(), *j.get("verifiedParts",{}).values()])
+    # Avoid putting the sidecar alone in the last group.
+    return ALBUM_LIMIT-1 if count > ALBUM_LIMIT and count%ALBUM_LIMIT == 1 else ALBUM_LIMIT
+
+
+def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch, cap=ALBUM_LIMIT):
     from transfers import digest, space
 
     path = check(f)
@@ -275,8 +318,10 @@ def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch):
         return
 
     def room(length):
-        if batch and (len(batch) >= ALBUM_LIMIT or shutil.disk_usage(dest).free < length + RESERVE):
+        if batch and (len(batch) >= cap or shutil.disk_usage(dest).free < length + RESERVE):
             handoff(engine, j, batch)
+        if shutil.disk_usage(dest).free < length + RESERVE:
+            review_oldest(engine, j)
         space(dest, length)
 
     def piece(name, i, last, src, partsha):
@@ -292,7 +337,8 @@ def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch):
             partsha=partsha,
             size=src.stat().st_size,
         )
-        prev = j.get("verifiedParts", {}).get(key([ident, name]))
+        ref = key([ident, name])
+        prev = j.get("verifiedParts", {}).get(ref) or queued_docs(j).get(ref)
         if prev:
             need(all(prev[k] == v for k, v in doc.items()), "Состав пакета изменился")
             return
@@ -308,7 +354,7 @@ def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch):
         j.setdefault("prepared", {})[name] = doc["stamp"][:4]
         engine.persist()
         batch.append(doc)
-        if len(batch) >= ALBUM_LIMIT:
+        if len(batch) >= cap:
             handoff(engine, j, batch)
 
     limit = volume_bytes(size, LIMIT)
@@ -390,6 +436,19 @@ async def run(engine, j, pulse):
             return [e for i, e in enumerate(j["entries"]) if i not in j["done"]]
 
         ids = list(dict.fromkeys(e[0] for e in remaining()))
+        if is_upload and not use_api:
+            # A submitted packet is a reservation, never a delivery receipt.
+            # Its files may already be on the Mac when the camera is detached.
+            reserved = queued_docs(j)
+            combined = dict(verifiedParts={**reserved, **j.get("verifiedParts", {})})
+            todo = []
+            for ident in ids:
+                group = [(i, e) for i, e in enumerate(j["entries"]) if e[0] == ident and i not in j["done"]]
+                if all(delivered(j, ident, e[1]) for _, e in group):
+                    finish_desktop(engine, j, ident, group)
+                elif not all(delivered(combined, ident, e[1]) for _, e in group):
+                    todo.append(ident)
+            ids = todo
         watch_day = action == "dayrestore" and not use_api
         missing = []
         for ident in ids:
@@ -416,7 +475,11 @@ async def run(engine, j, pulse):
                     continue
                 offer_cleanup(engine, j, [e for _, e in group], limit)
             else:
-                offer_cleanup(engine, j, remaining(), limit)
+                try:
+                    offer_cleanup(engine, j, [e for _, e in group], limit)
+                except Waiting:
+                    review_oldest(engine, j)
+                    raise
                 inputs = desktop_inputs(lib, group) if not client and not is_upload else {}
             # A full recording, including LRF, must be staged before it can leave the Mac.
             for i, (_, n, loc, version) in group:
@@ -426,7 +489,7 @@ async def run(engine, j, pulse):
                     v = r["files"][n]
                     f = v[loc]
                     need(not r.get("conflict") and fingerprint(f, loc) == version, "Источник изменился")
-                    if loc in ("mac", "work"):
+                    if loc in ("mac", "work", "export"):
                         check(f)
                         continue
                     if action == "dayrestore":
@@ -473,25 +536,66 @@ async def run(engine, j, pulse):
                 lib.scan()
             if is_upload:
                 batch = []
+                with lib.lock:
+                    cap = group_limit(lib,group,j) if not client else ALBUM_LIMIT
                 for i, (_, n, loc, version) in group:
                     j.update(name=n, index=i + 1)
                     with lib.lock:
                         r = lib.rows[ident]
                         v = r["files"][n]
-                        f = v[loc if loc in ("mac", "work") else "mac"]
-                        if loc not in ("mac", "work"):
+                        local = loc if loc in ("mac", "work", "export") else "mac"
+                        f = v[local]
+                        if local != loc:
                             need(key(f) == j["createdFiles"][ident][n], "Локальная копия изменилась")
-                    sha = upload_digest(lib, v, loc if loc in ("mac", "work") else "mac", pulse)
+                    sha = upload_digest(lib, v, local, pulse)
                     if client:
                         await engine.tg.upload(client, n, f, r["day"], sha, pulse)
                         j["done"].append(i)
                         engine.persist()
                         lib.scan()
                     else:
-                        prepare_desktop(engine, j, ident, r["day"], n, f, sha, pulse, batch)
+                        prepare_desktop(engine, j, ident, r["day"], n, f, sha, pulse, batch, cap)
                 if not client:
                     if batch:
                         handoff(engine, j, batch)
-                    finish_desktop(engine, j, ident, group)
+                    if all(delivered(j, ident, e[1]) for _, e in group):
+                        finish_desktop(engine, j, ident, group)
+        review_oldest(engine, j)
         if missing:
             raise Waiting("inbox", groups=missing, names=[d["name"] for group in missing for d in group])
+
+
+def job_progress(j, readings=None):
+    """Measured work in original bytes. Telegram offsets never establish a receipt."""
+    result = {"restored": len(j["done"])} if j.get("downloadDay") else {}
+    weights = j.get("weights")
+    if not weights or len(weights) != len(j["entries"]):
+        return result
+    done = set(j["done"])
+    albums = packets(j)
+    docs = [d for a in albums for d in a["docs"]]
+    measured = readings or {}
+    by_source = {}
+    for part in docs + list(j.get("verifiedParts", {}).values()):
+        value = part["size"] if part.get("desktopConfirmed") or part.get("desktopVerified") else min(
+            part["size"], measured.get(part["name"], 0))
+        k = part["record"], part["file"]
+        by_source[k] = by_source.get(k, 0) + value
+    days = {}
+    card = 0
+    ready = 0
+    for i, (ident, name, loc, _) in enumerate(j["entries"]):
+        day, size = weights[i]
+        stats = days.setdefault(day, dict(total=0, at=0, complete=0, count=0))
+        stats["total"] += size
+        stats["count"] += 1
+        stats["complete"] += int(i in done)
+        stats["at"] += size if i in done else min(size, by_source.get((ident, name), 0))
+        if loc.startswith("sd"):
+            card += 1
+            ready += int(i in done or name in j.get("createdFiles", {}).get(ident, {}))
+    result.update(meter=dict(days=days, at=sum(d["at"] for d in days.values()), complete=len(done),
+                        submitted=sum(bool(a.get("submitted")) for a in albums),
+                        pending=[dict(names=[d["name"] for d in a["docs"]]) for a in albums if a.get("submitted")],
+                        card=card, copied=ready))
+    return result

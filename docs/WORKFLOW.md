@@ -20,7 +20,19 @@ The day percentage uses **bytes**. The day card compares **original files** at e
 
 Open the recording or choose a batch. The app prepares files locally and passes them to Telegram Desktop. Verify the recipient is Saved Messages and choose document mode. Keep **Group items** enabled. Very large recordings can span multiple groups. A 3.8 GB volume target assumes the receiving account accepts those file sizes. The last volume can be smaller.
 
-Desktop handoff requires a user confirmation in the app. This public build does not contain an account-specific tagging script or a controller for private Telegram windows. A regular Desktop job shows handoff steps. The detailed two-stage meter needs an ordered progress journal. Never mark a pending upload complete to dismiss a prompt.
+Click **Sent · prepare next group** after sending. DJI reserves those parts until their own delivery check finishes. Telegram can read the previous files while the Mac prepares the next recording. The queue shows read progress separately from verification. Keep every group available until it passes. Pause if you need to stop. A restarted service preserves submitted groups for review and leaves automatic window control off.
+
+## Desktop assistance
+
+Use the official Telegram Desktop app on macOS. Open your own Saved Messages on the correct account. The optional helper uses the Swift compiler in Command Line Tools, Accessibility control and Screen Recording for the visible verification and reaction UI. Grant access to the application that macOS identifies in Privacy & Security. Keep the app in front while saving. You can instead use the manual checklist and the inbox watcher without granting window control.
+
+For a submitted group, leave the entire album visible. The helper checks exact recognized filenames, displayed sizes within Telegram rounding, item count, delivery status and both check marks. Standard Retina scale and supported Telegram layouts are required. It tries to apply 📺 to the matched upload, skipping ambiguous menus, unsupported layouts and existing reactions. It never presses Send or Delete. A metadata match does not certify byte equality.
+
+For **Download via Desktop**, position Saved Messages around the newest group you need. DJI looks backward in the visible history. For each matching group it opens Save As, reads the actual filename, and requests only allowlisted attachments in its inbox. Allow space for the inbox files plus the originals. If any are missing, use the queue to retry from the appropriate position, or save the remaining attachments manually. Existing files stay in place. The inbox watch continues after closing the browser.
+
+For removal in Desktop, review the exact names and delete those attachments in Telegram. Confirm in DJI only after completing that step. The confirmation updates this Mac’s index. Direct remote deletion is available only with an authenticated API index and eligible receipts.
+
+**Private index** accepts DJI index files or a single saved_messages chat in a Telegram JSON export with file names and byte counts. Only selected camera metadata reaches the local service. Imports never carry receipts, paths or chat text. Keep exports off GitHub. Import at most 7,000 attachments per request and use a local file below 64 MiB.
 
 ## Restore rehearsal
 

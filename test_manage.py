@@ -175,3 +175,12 @@ class Releases(unittest.TestCase):
             child.return_value.poll.return_value = 1
             with self.assertRaises(RuntimeError):
                 manage.boot(target)
+
+class NativeHelper(unittest.TestCase):
+    def test_helper_in_release(self):
+        import subprocess, sys
+        self.assertIn("saved.swift",manage.RUNTIME)
+        if sys.platform == "darwin":
+            status=subprocess.check_output(["/usr/bin/swift",str(manage.HERE/"saved.swift"),"--test"],
+                                           timeout=90,text=True)
+            self.assertEqual(status.strip(),"ok")
