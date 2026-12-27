@@ -253,7 +253,7 @@ class Engine:
         with self.lock:
             return dict(
                 jobs=[
-                    {
+                    ({
                         k: v
                         for k, v in j.items()
                         if k
@@ -266,7 +266,7 @@ class Engine:
                             "verifiedParts",
                             "prepared",
                         )
-                    }
+                    } | ({"restored": len(j["done"])} if j.get("downloadDay") else {}))
                     for j in reversed(self.jobs)
                 ],
                 telegram=self.tg.status,
@@ -455,6 +455,20 @@ class Engine:
             ]
         for j, w in jobs:
             try:
+                if w.get("groups"):
+                    # Recheck only outstanding parts. The worker reopens all inputs
+                    # for a recording before it writes anything to Downloads.
+                    pending = [[d for d in group if not desktop.local_part(d)] for group in w["groups"]]
+                    with self.lock:
+                        if j["state"] != "waiting" or j.get("wait") is not w:
+                            continue
+                        if not all(pending):
+                            self.control(j["id"], "resume")
+                        elif pending != w["groups"]:
+                            j["wait"] = dict(w, groups=pending,
+                                             names=[d["name"] for group in pending for d in group])
+                            self.persist()
+                    continue
                 if not all(
                     desktop.local_part(d)
                     for d in w.get("expected", []) or [dict(name=n, size=0) for n in w["names"]]

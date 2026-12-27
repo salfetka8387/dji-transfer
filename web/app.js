@@ -337,7 +337,7 @@ function dayCounts(rows, jobs, drives) {
   return c
 }
 
-function locationStrip(rows) {
+function locationStrip(rows, restore) {
   const c = dayCounts(rows, state.jobs, state.drives)
   const columns = [['sd',t('Карта')],['mac','Mac'],['tg','Telegram']]
   const visible = key => key === 'tg' ? c.tg+c.cached : c[key]
@@ -350,7 +350,7 @@ function locationStrip(rows) {
     <div class="locations">${columns.map(([key,name]) =>
       `<button data-act="dayLocation" data-v="${d}|${key}" class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
         <span>${icon(key)}${name}</span><b>${visible(key)}<small>/${c.total}</small></b>
-      </button>`).join('')}</div>${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
+      </button>`).join('')}</div>${restore}${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
 }
 
 function folders() {
@@ -361,7 +361,7 @@ function folders() {
       const restore = available ? btn('restoreDay',t('Скачать день'),'download','download-day',d) : ''
       return `<article data-v="${d}" class="folder ${d === day ? 'chosen' : ''}">
         <button class="line open-day" data-act="day" data-v="${d}">${art(i)}<span><strong>${dayName(i + 1)}</strong><span class="meta">${date(d)}</span></span>${icon('next','right')}</button>
-        ${locationStrip(rows)}${dayTransfer(d,rows)}${restore}</article>`
+        ${locationStrip(rows,restore)}${dayTransfer(d,rows)}</article>`
     })
     .join('')}</div>`
 }
@@ -637,6 +637,11 @@ function waitActions(j) {
       <p>${t('Доставлено')} ${bytes(j.at || 0)} ${t('из')} ${bytes(j.size)}${t('. Осталось добавить вложений —')} ${w.remaining}.</p>
       ${files ? `<details><summary>${t('Вложения в Telegram')}</summary>${files}</details>` : ''}
       <div class="actions">${open}</div></div>`
+  if (w.stage === 'inbox' && j.downloadDay)
+    return `<div class="hold"><b>${t('Скачай вложения из «Избранного»')}</b>
+      <p>${t('Сохрани файлы в «Загрузки» или «Загрузки/Telegram Desktop» в любом порядке. DJI распакует каждую запись, как только получит все её части и сопутствующие файлы.')}</p>
+      <details><summary>${t('Осталось скачать вложений')} · ${w.names.length}</summary>${files}</details>
+      <div class="actions">${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
   if (w.stage === 'inbox')
     return `<div class="hold"><b>${t('Скачай вложения из «Избранного»')}</b><p>${t('Сохрани их в «Загрузки / Telegram Desktop» или во «Входящие» DJI. Приложение продолжит автоматически, когда будут готовы все части.')}</p>${files}<div class="actions">${open}${btn('inbox', t('Входящие DJI'), 'folder', 'soft')}</div></div>`
   if (w.stage === 'send' && w.submitted)
@@ -688,8 +693,8 @@ function queuePage() {
         if (j.live && (finished || j.wait?.stage === 'ordered')) return livePanel(j.live)
         let progress = j.amount ? j.at / j.amount : 0
         return `<div class="job"><div class="between"><h3>${actions[j.action]}</h3><span class="muted">${{ done: t('Готово'), waiting: j.wait?.stage === 'ordered' ? t('Передача') : t('Ждёт действия'), paused: t('Пауза'), cancelled: t('Отменено'), queued: t('В очереди'), running: t('Выполняется'), error: t('Ошибка') }[j.state]}</span></div>
- ${j.downloadDay?'<p>~/Downloads/DJI/'+esc(j.downloadDay)+'/</p>':''}
- <p>${esc(j.state === 'waiting' || finished ? (j.record || j.name).replace(/\.LRF$/i, '') : j.name)}</p>${j.error ? `<p class="red">${esc(message(j.error))}</p>` : ''}
+ ${j.downloadDay?'<p>~/Downloads/DJI/'+esc(j.downloadDay)+'/</p><p class="restored">'+t('Восстановлено файлов')+' · '+j.restored+' / '+j.total+'</p>'+meter(j.restored/j.total):''}
+ <p>${j.downloadDay && !running ? '' : esc(j.state === 'waiting' || finished ? (j.record || j.name).replace(/\.LRF$/i, '') : j.name)}</p>${j.error ? `<p class="red">${esc(message(j.error))}</p>` : ''}
  ${running ? `${meter(progress)}<p class="muted small">${esc(message(j.stage))} · ${j.total ? j.index + ' ' + t('из') + ' ' + j.total : t('Найдено') + ' ' + j.at} ${j.amount ? ' · ' + Math.floor(progress * 100) + '%' : ''} ${j.speed && j.amount ? ' · ' + bytes(j.speed) + t('/с') : ''}</p>` : ''}
  ${waitActions(j)}
  <div class="actions">${finished || j.wait?.stage === 'ordered' ? '' : btn(j.state === 'queued' || running ? 'pause' : 'resume', j.state === 'queued' || running ? t('Пауза') : j.state === 'waiting' && j.wait.stage === 'send' ? t('Сверить файлы') : j.state === 'waiting' && j.wait.stage === 'space' ? t('Место освобождено') : t('Продолжить'), j.state === 'queued' || running ? 'pause' : 'play', 'light', j.id) + btn('cancel', t('Отменить'), '', 'red', j.id)}<span class="grow"></span><small>${j.size ? bytes(j.size) + ' · ' : ''}${new Date(j.created * 1000).toLocaleTimeString(locale)}</small></div></div>`
@@ -1363,6 +1368,9 @@ function translationCatalog() {
     ["В Telegram Desktop скачай указанные вложения из «Избранного» в «Загрузки» или «Загрузки/Telegram Desktop». Для ZIP потребуется место и под части, и под видео.", ["In Telegram Desktop, download the listed attachments from Saved Messages to Downloads or Downloads/Telegram Desktop. Allow space for both ZIP volumes and the video.", "在 Telegram 桌面版中，将列出的收藏夹附件下载到“下载”或“下载/Telegram Desktop”。请为 ZIP 分卷和还原后的视频留出空间。"]],
     ["Все части ZIP соберутся автоматически. Исходные вложения и существующие файлы останутся на месте.", ["ZIP parts will be reassembled automatically. Downloaded attachments and existing files will be preserved.", "ZIP 分卷将自动合并解压。下载的附件和已有文件会保留。"]],
     ["Ждать файлы и распаковать", ["Watch and extract", "等待并自动解压"]],
+    ["Сохрани файлы в «Загрузки» или «Загрузки/Telegram Desktop» в любом порядке. DJI распакует каждую запись, как только получит все её части и сопутствующие файлы.", ["Save files in Downloads or Downloads/Telegram Desktop in any order. DJI will extract each recording as soon as all its parts and sidecars arrive.", "文件可按任意顺序存入“下载”或“下载/Telegram Desktop”。每条记录的分卷和附属文件齐全后，DJI 会自动解压。"]],
+    ["Восстановлено файлов", ["Files restored", "已还原文件"]],
+    ["Осталось скачать вложений", ["Attachments still needed", "还需下载的附件"]],
     ["Останется", ["Remaining copies", "保留位置"]],
     ["Нет сверенных временных копий", ["No checked temporary copies", "没有已核对的临时副本"]],
     ["Выбери один день", ["Choose one day", "请选择一天"]],

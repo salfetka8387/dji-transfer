@@ -1,5 +1,11 @@
 # Release notes
 
+## Restore recordings as they arrive · 0.1
+
+- Choose **Download day** directly below the Telegram count. Restore originals and sidecars to `~/Downloads/DJI/YYYY-MM-DD/` with automatic split ZIP extraction.
+- Download Desktop attachments in any order. A later recording can finish before the first. See restored files, remaining attachments and exact missing names in the queue.
+- Resume a partly downloaded day after restarting the worker. A new browser test checks the complete flow on an isolated library, including location-specific cleanup and last-copy confirmation.
+
 ## Restore a day and review each location · 0.1
 
 - Open the card, Mac or Telegram count on a day. Review only the selected location and see what copies remain. Sensitive removals require a second confirmation.

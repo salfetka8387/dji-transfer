@@ -295,3 +295,47 @@ class PipelineTests(unittest.TestCase):
     def test_no_telegram_day_restore_from_a_camera(self):
         with self.assertRaises(ValueError):
             self.add('dayrestore',self.first)
+
+    def test_day_watches_all_recordings_and_restores_in_arrival_order(self):
+        # Simulate two complete Telegram groups. Neither has arrived on this Mac yet.
+        second = self.make(2)
+        packets = []
+        self.add("archive", self.first, second)
+        for _ in range(2):
+            self.run_worker("send")
+            packets.append({p.name: p.read_bytes() for p in self.batches[-1]})
+            self.ack()
+        self.run_worker()
+        with patch.object(desktop, "DOWNLOADS", self.inbox):
+            j = self.add("dayrestore", self.first, second)
+            self.run_worker("inbox")
+            self.assertEqual(set(j["wait"]["names"]), set(packets[0]) | set(packets[1]))
+            output = self.inbox / "DJI" / "2024-04-25"
+            # A partly written volume and missing parts cannot unblock this recording.
+            first_part = next(iter(packets[0]))
+            (self.inbox / first_part).write_bytes(packets[0][first_part][:-1])
+            for name, data in reversed(list(packets[1].items())[1:]):
+                (self.inbox / name).write_bytes(data)
+            self.e.inbox_ready()
+            self.assertEqual(j["state"], "waiting")
+            self.assertEqual(len(j["wait"]["names"]), len(packets[0]) + 1)
+            self.assertFalse(output.exists())
+            # Resume after a worker restart with the later clip ready first.
+            self.e = Engine(self.lib)
+            self.job = j = self.e.jobs[-1]
+            for name, data in packets[1].items():
+                (self.inbox / name).write_bytes(data)
+            self.e.inbox_ready()
+            self.run_worker("inbox")
+            self.assertEqual(self.e.view()["jobs"][0]["restored"], 2)
+            self.assertEqual(set(j["wait"]["names"]), set(packets[0]))
+            self.assertEqual({p.name for p in output.iterdir()},
+                             {p.name for p in self.dcim.glob("*_0002_*")})
+            for name, data in packets[0].items():
+                (self.inbox / name).write_bytes(data)
+            self.e.inbox_ready()
+            self.run_worker()
+            self.assertEqual(self.e.view()["jobs"][0]["restored"], 4)
+            self.assertEqual(len(set(j["done"])), 4)
+            for p in self.dcim.iterdir():
+                self.assertEqual(p.read_bytes(), (output / p.name).read_bytes())

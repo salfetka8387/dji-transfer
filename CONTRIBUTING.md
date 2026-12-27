@@ -23,6 +23,8 @@ node --test scripts/test_*.cjs
 
 The demo uses port 17847. Press Control-C to stop it. If Chrome and the optional Playwright package are installed, run `node scripts/preview.cjs` in a second terminal while the demo is open. The preview script accepts only the fixture port. Review any regenerated artwork before committing.
 
+Run `.venv/bin/python -B scripts/check_day.py` with the same Chrome and Playwright installation for a full restore rehearsal. It starts its own temporary server, generates split ZIP files and a sidecar, verifies restored bytes and exercises the deletion prompts on disposable files. It requires no real camera, account or Downloads folder.
+
 For multipart changes, consider `.venv/bin/python tests/zip64_check.py`. It writes a synthetic file larger than 4 GiB plus an archive and restore output. The script checks free space first. Use a machine with at least 20 GB available. Routine tests work with much smaller fixtures.
 
 ## Submit a focused PR

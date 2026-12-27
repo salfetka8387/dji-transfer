@@ -1135,7 +1135,7 @@ button.location-count,button.download-day{position:relative;z-index:1}
 button.location-count{padding:4px 0;border-radius:6px}
 .locations{padding:4px}
 button.location-count:hover{color:#005fc8;background:#ffffffc9;box-shadow:0 1px 4px #112c540e}
-button.download-day{align-self:stretch;color:#0666c9;background:#e9f3ff;margin-top:10px;font-size:12px;gap:5px}
+button.download-day{align-self:stretch;color:#0666c9;background:#e9f3ff;margin-top:5px;font-size:12px;gap:5px}
 button.download-day:hover{background:#d8eaff}
 button.download-day svg{width:14px;height:14px}
 dialog footer{flex-wrap:wrap}

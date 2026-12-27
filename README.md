@@ -55,7 +55,7 @@ A second Mac gets the app and its development history. Its local catalog starts 
 
 Choose **Download day** below the Telegram count. Check the day, number of available files and free space. The destination is **`~/Downloads/DJI/YYYY-MM-DD/`**. Check that a full day fits, including temporary volumes.
 
-- **Telegram Desktop** · Start the watch in DJI. In Saved Messages download the listed documents to Downloads or Downloads/Telegram Desktop. The queue waits for complete files and rebuilds split ZIP recordings automatically.
+- **Telegram Desktop** · Start the watch in DJI. In Saved Messages download the listed documents to Downloads or Downloads/Telegram Desktop in any order. DJI extracts each recording as its parts and sidecars arrive. The queue lists missing attachments and shows how many files have been restored.
 - **Connected API** · After indexing Saved Messages, the queue can fetch the documents directly. It keeps sidecars and checks stored digests when available.
 - **Existing edits** · A different file at the destination stops that restore. The queue preserves downloaded parts and existing output.
 

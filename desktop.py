@@ -71,7 +71,7 @@ def candidates(name):
 
 def local_part(d):
     for p, stamp in candidates(d["name"]):
-        margin = 0 if d.get("id") or d.get("partsha") else ROUNDING
+        margin = 0 if d.get("exact") or d.get("id") or d.get("partsha") else ROUNDING
         if stamp[2] < 1 or (d["size"] and abs(stamp[2] - d["size"]) > margin):
             continue
         if not readable(p, stamp) or is_writing(p):

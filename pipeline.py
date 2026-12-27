@@ -356,7 +356,8 @@ def desktop_inputs(lib, group):
             docs[i] = desktop.from_downloads(f)
         except Waiting as w:
             missing.extend(
-                {k: p[k] for k in ("name", "size")} for p in f["parts"] if p["name"] in w.data["names"]
+                dict(name=p["name"], size=p["size"], exact=bool(p.get("id") or p.get("partsha")))
+                for p in f["parts"] if p["name"] in w.data["names"]
             )
     if missing:
         raise Waiting("inbox", names=[p["name"] for p in missing], expected=missing)
@@ -392,9 +393,12 @@ async def run(engine, j, pulse):
             return [e for i, e in enumerate(j["entries"]) if i not in j["done"]]
 
         ids = list(dict.fromkeys(e[0] for e in remaining()))
+        watch_day = action == "dayrestore" and not use_api
+        missing = []
         for ident in ids:
             group = [(i, e) for i, e in enumerate(j["entries"]) if e[0] == ident and i not in j["done"]]
-            j.update(name=group[0][1][1], index=group[0][0] + 1, record=group[0][1][1])
+            j.update(name=group[0][1][1], index=len(j["done"]) + 1 if watch_day else group[0][0] + 1,
+                     record=group[0][1][1])
             pulse("Проверка свободного места", 0, 0)
             with lib.lock:
                 for i, (_, n, loc, version) in group:
@@ -403,11 +407,23 @@ async def run(engine, j, pulse):
                         f and fingerprint(f, loc) == version,
                         "Источник отключён или изменился. Повтори выбор.",
                     )
-            offer_cleanup(engine, j, remaining(), limit)
-            inputs = desktop_inputs(lib, group) if not client and not is_upload else {}
+            if watch_day:
+                # A later recording can arrive first. Keep the entry indices stable
+                # for restart, and validate every part again before extraction.
+                try:
+                    inputs = desktop_inputs(lib, group)
+                except Waiting as wait:
+                    if wait.data["stage"] != "inbox":
+                        raise
+                    missing.append(wait.data["expected"])
+                    continue
+                offer_cleanup(engine, j, [e for _, e in group], limit)
+            else:
+                offer_cleanup(engine, j, remaining(), limit)
+                inputs = desktop_inputs(lib, group) if not client and not is_upload else {}
             # A full recording, including LRF, must be staged before it can leave the Mac.
             for i, (_, n, loc, version) in group:
-                j.update(name=n, index=i + 1)
+                j.update(name=n, index=len(j["done"]) + 1 if watch_day else i + 1)
                 with lib.lock:
                     r = lib.rows[ident]
                     v = r["files"][n]
@@ -479,3 +495,5 @@ async def run(engine, j, pulse):
                     if batch:
                         handoff(engine, j, batch)
                     finish_desktop(engine, j, ident, group)
+        if missing:
+            raise Waiting("inbox", groups=missing, names=[d["name"] for group in missing for d in group])
