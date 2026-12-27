@@ -1,5 +1,13 @@
 # Release notes
 
+[English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh-CN.md)
+
+## 2026-12-28 · Release notes in three languages <!-- release: multilingual-notes -->
+
+- Read the project overview, the full change history and new GitHub release notes in English, Russian or Simplified Chinese.
+- Before publication, GitHub Actions checks for a fresh entry in all three languages. It then checks the published tag, commit and release text.
+- This release changes documentation and the publication process only. Your library, queue and installed app need no changes.
+
 ## Keep the next album moving · 0.1
 
 - After sending a group in Telegram Desktop, prepare the next recording while the first uploads. Every group keeps a separate, durable receipt and its own temporary files.

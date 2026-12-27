@@ -1,6 +1,6 @@
 # Codex guide · DJI Transfer
 
-The dashboard runs on the user's Mac. Work on the checkout, keep live state private and test with generated media. Read the user's current request first. Respond in their language. Write repository docs, issue descriptions and release notes in English. The UI supports Russian, English and Simplified Chinese. Add UI labels to the translation catalog in web/app.js and check all three languages in the synthetic demo. Keep README.md and README.zh-CN.md consistent.
+The dashboard runs on the user's Mac. Work on the checkout, keep live state private and test with generated media. Read the user's current request first. Respond in their language. Maintain the UI, README, changelog and GitHub release notes in English, Russian and Simplified Chinese. Keep the three editions in sync in the same commit. Use English for internal engineering guides and issue descriptions. Add UI labels to the translation catalog in web/app.js and check all three languages in the synthetic demo.
 
 ## First session on another Mac
 
@@ -16,8 +16,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -B scripts/check_release.py
-node --check web/app.js
+for file in web/*.js; do node --check "$file"; done
 node --test scripts/test_*.cjs
+swift saved.swift --test
+.venv/bin/python -B scripts/check_day.py
 .venv/bin/python demo.py
 ```
 
@@ -44,8 +46,10 @@ For Telegram Desktop, keep one recording per album. Preserve outstanding groups 
 
 Verify during transfer. Save the digest and file identity together. Never introduce a full media read into deletion. Reject changed or missing evidence. Keep removal as **Delete** followed by **Confirm deletion**. Run a confirmed removal in the local service and show its measured progress and result on the dashboard after a tab closes. Never retry an interrupted deletion automatically. Test tab closure, counters, partial failure and missing proof with generated files.
 
-Write an automated regression test for every fix and cover new behavior before release. Keep each shipped change traceable to a new numbered release. Update the first entry in [CHANGELOG.md](CHANGELOG.md) with user-visible changes and any migration notes. Review staged paths and content. Push only when authorized. Prefer a PR against `main`. Each passing push to main gets a release via Actions. Never recycle a tag, overwrite a release or rewrite shared history. Check the workflow and public release before reporting a version as available. Record tests, limitations, the changed files and rollback instructions in the handoff.
+### Required for every release
 
-### Shipping changes for the maintainer
-
-For every maintainer-authorized DJI Transfer fix or feature, ship source, documentation, tests, required public assets and changelog together. Make a new commit for each release and publish the reviewed changes to this project's GitHub repository. Keep Git as the source of truth across Macs. For contributions use a pull request. For maintainer work with direct publishing authorization, use a fast-forward push to main or an authenticated GitHub integration with an expected parent. Confirm that the remote tree matches the tested checkout, the workflow passes and the release tag resolves to the exact commit before calling the release available. If blocked, report the commit and pending check. Never publish private runtime data, test captures from a real library or unrelated workspace files.
+1. Start from the latest `origin/main` of `salfetka8387/dji-transfer`. Keep Git as the source of truth across Macs. Work on a separate branch, preserve unrelated work and check the remote again before publishing.
+2. Add regression tests for every fix and new behavior. For every release, including documentation and automation changes, prepend one entry to [English](CHANGELOG.md), [Русский](CHANGELOG.ru.md) and [简体中文](CHANGELOG.zh-CN.md). Use the [release format](docs/VERSIONS.md#prepare-a-release). Cover each change, limitations, migrations and rollback implications in the same order. Review translation quality manually. Update all affected README editions together.
+3. Run all local checks above and the comparison with the last published tag in the release guide. Stop on any failure. Stage explicit project paths only. Inspect `git diff --cached --check`, `git diff --cached --stat` and the full staged diff for secrets, logs, account data, media, real library captures and unrelated files.
+4. For contributions use a pull request. For each owner-authorized release publish one focused commit with source, tests, documentation, public assets and all three changelogs. Write a short English subject and include Russian and Simplified Chinese summaries in the body. Use a fast-forward push to `main` or the GitHub integration with the expected parent. If the remote changed, integrate the new work and retest. Never force-push, rewrite shared history, move a tag or overwrite a release.
+5. Let Actions publish the numbered release. Verify the remote commit and tree against the tested checkout, both jobs, the lightweight tag and the public release text in all three languages. Report the commit, tag, links, checks, changed files, limitations and rollback path. For any delay report the exact pending or failed step. Keep installation separate and wait for an idle queue before switching builds.

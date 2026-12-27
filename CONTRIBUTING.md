@@ -16,8 +16,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -B scripts/check_release.py
-node --check web/app.js
+for file in web/*.js; do node --check "$file"; done
 node --test scripts/test_*.cjs
+swift saved.swift --test
+.venv/bin/python -B scripts/check_day.py
 .venv/bin/python demo.py
 ```
 
@@ -31,13 +33,13 @@ For multipart changes, consider `.venv/bin/python tests/zip64_check.py`. It writ
 
 1. Add a test that covers the behavior and explain what can go wrong.
 2. Keep local data and accounts outside your diff. Review `git diff --cached --stat` and the actual staged changes.
-3. Include synthetic screenshots for UI changes and an English changelog entry for user-visible work.
+3. Include synthetic screenshots for UI changes. Follow the [release checklist](docs/VERSIONS.md#prepare-a-release) for every PR. Add the same changes in English, Russian and Simplified Chinese to all three changelogs. Update all affected README editions and check the translations side by side.
 4. Open a pull request. Explain installation, verification and reversal. Wait for the macOS jobs.
 5. After a merge, verify the release target and test upgrade and rollback on a disposable installation.
 
 ## How the owner can help
 
-Prioritize issues, provide anonymized filename patterns and approximate sizes, confirm which camera models you can test, and review English/Russian terminology. A short description of the expected outcome helps more than a full transfer log.
+Prioritize issues, provide anonymized filename patterns and approximate sizes, confirm which camera models you can test, and review English, Russian and Simplified Chinese terminology. A short description of the expected outcome helps more than a full transfer log.
 
 ## Community expectations
 

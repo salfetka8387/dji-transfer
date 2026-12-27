@@ -1,11 +1,11 @@
 <div align="center">
   <img src="assets/cover.svg" width="100%" alt="DJI Transfer for macOS. Every shoot, sorted by day. Every copy, accounted for.">
-  <p><strong>English</strong>　·　<a href="README.zh-CN.md">简体中文</a></p>
+  <p><strong>English</strong>　·　<a href="README.ru.md">Русский</a>　·　<a href="README.zh-CN.md">简体中文</a></p>
   <a href="https://github.com/salfetka8387/dji-transfer/releases"><img alt="Latest public release" src="https://img.shields.io/github/v/release/salfetka8387/dji-transfer?style=flat-square&amp;label=release&amp;color=1278e2"></a>
   <a href="https://github.com/salfetka8387/dji-transfer/actions/workflows/release.yml"><img alt="macOS checks" src="https://img.shields.io/github/actions/workflow/status/salfetka8387/dji-transfer/release.yml?branch=main&amp;style=flat-square&amp;label=macOS%20tests"></a>
   <a href="docs/SETUP.md"><img alt="Python 3.9+" src="https://img.shields.io/badge/Python-3.9%2B-236597?style=flat-square"></a>
   <a href="CONTRIBUTING.md"><img alt="Contributors welcome" src="https://img.shields.io/badge/contributors-welcome-047c63?style=flat-square"></a>
-  <p><a href="#install-on-a-mac"><strong>Install</strong></a>　·　<a href="#see-it-in-action">Preview</a>　·　<a href="docs/VERSIONS.md">Update &amp; roll back</a>　·　<a href="AGENTS.md">Codex</a>　·　<a href="ROADMAP.md">Roadmap</a></p>
+  <p><a href="#install-on-a-mac"><strong>Install</strong></a>　·　<a href="#see-it-in-action">Preview</a>　·　<a href="docs/VERSIONS.md">Update &amp; roll back</a>　·　<a href="CHANGELOG.md">Changelog</a>　·　<a href="AGENTS.md">Codex</a>　·　<a href="ROADMAP.md">Roadmap</a></p>
 </div>
 
 # DJI Transfer
@@ -104,7 +104,7 @@ Open [the read-only demo](http://127.0.0.1:17847/). Explore the trip, filters an
 
 ## Version history you can use
 
-Every commit has a Git revision. Every passing push to `main` receives a numbered release, such as `v0.1.12`. Click the version in the sidebar to check for updates or switch to the previous local release. You can also run these commands from the checkout.
+Each tested release has a tag, a link to its exact commit and notes in English, Russian and Simplified Chinese. Click the version in the sidebar to check for updates or switch to the previous local release. You can also run these commands from the checkout.
 
 ```sh
 python3 manage.py list

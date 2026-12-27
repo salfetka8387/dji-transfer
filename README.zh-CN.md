@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/cover.svg" width="100%" alt="DJI Transfer，按拍摄日期归档，随时查看每份素材的位置">
-  <p><a href="README.md">English</a>　·　<strong>简体中文</strong>　·　<a href="https://github.com/salfetka8387/dji-transfer/releases">下载版本</a>　·　<a href="AGENTS.md">Codex 开发指南</a></p>
+  <p><a href="README.md">English</a>　·　<a href="README.ru.md">Русский</a>　·　<strong>简体中文</strong>　·　<a href="https://github.com/salfetka8387/dji-transfer/releases">下载版本</a>　·　<a href="CHANGELOG.zh-CN.md">版本记录</a>　·　<a href="AGENTS.md">Codex 开发指南</a></p>
 </div>
 
 # DJI Transfer · macOS 影像素材管理
@@ -86,7 +86,7 @@ python3 -m venv .venv
 
 ## 更新与回退
 
-每次提交均有独立的 Git 标识。推送到主分支且通过测试后，GitHub Actions 会发布带版本号的版本。点击侧栏下方的版本按钮进行检查，待传输完成后再更新。也可以在项目目录中选择相应命令。
+每个通过测试的版本都有独立的标签、对应提交的链接，以及简体中文、英语和俄语的发行说明。可在[简体中文版本记录](CHANGELOG.zh-CN.md)中查看各次更新。点击侧栏下方的版本按钮检查更新，待队列空闲后再更新或回退。也可以在项目目录中选择相应命令。
 
 | 命令 | 操作 |
 | --- | --- |
@@ -101,6 +101,6 @@ python3 -m venv .venv
 
 欢迎提供相机兼容性测试、分卷恢复用例、翻译改进、无障碍体验建议和代码贡献。请使用虚构的文件名和测试数据，隐藏私人路径、头像和账号信息。
 
-[开发路线图](ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [提交问题](https://github.com/salfetka8387/dji-transfer/issues/new/choose) · [隐私与安全](SECURITY.md) · [架构](docs/ARCHITECTURE.md) · [版本记录](CHANGELOG.md)
+[开发路线图](ROADMAP.md) · [贡献指南](CONTRIBUTING.md) · [提交问题](https://github.com/salfetka8387/dji-transfer/issues/new/choose) · [隐私与安全](SECURITY.md) · [架构](docs/ARCHITECTURE.md) · [版本记录](CHANGELOG.zh-CN.md)
 
 项目目前尚未指定开源许可证。

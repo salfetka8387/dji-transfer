@@ -16,24 +16,35 @@ jobs:
     runs-on: ${{ github.run_attempt == '1' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+          fetch-depth: 0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
+          package-manager-cache: false
       - name: Install pinned dependencies
         run: python -m pip install -r requirements.txt
+      - name: Require a new entry in every language since the last release
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base=$(git describe --first-parent --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' "$BASE_SHA")
+          python -B scripts/check_release.py --base "$base"
       - name: Offline transfer, restore and update tests
         run: |
           python -B -m unittest discover -v
           for file in web/*.js; do node --check "$file"; done
           node --test scripts/test_*.cjs
+          swift saved.swift --test
           python -B scripts/check_release.py
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - name: Repeat offline checks with Python 3.12
@@ -57,19 +68,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Publish a new tag without moving earlier tags
+      - name: Publish once and verify the tag, commit and multilingual notes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag="v0.1.$GITHUB_RUN_NUMBER"
-          if gh release view "$tag" > /dev/null 2>&1; then
-            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')" = "$GITHUB_SHA"
-            exit 0
-          fi
-          python3 scripts/release_notes.py "$tag" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "DJI Transfer · $tag" --notes-file "$RUNNER_TEMP/notes.md"
-          echo "Published [$tag]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"
+        run: python3 -B -m scripts.publish_release
