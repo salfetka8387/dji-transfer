@@ -40,6 +40,8 @@ Keep day delivery and audit counters in original files, including sidecars. A ZI
 
 ## Shipping
 
+Verify during transfer. Save the digest and file identity together. Never introduce a full media read into deletion. Reject changed or missing evidence. Keep removal as **Delete** followed by **Confirm deletion**. Run a confirmed removal in the local service and show its measured progress and result on the dashboard after a tab closes. Never retry an interrupted deletion automatically. Test tab closure, counters, partial failure and missing proof with generated files.
+
 Write an automated regression test for every fix and cover new behavior before release. Keep each shipped change traceable to a new numbered release. Update the first entry in [CHANGELOG.md](CHANGELOG.md) with user-visible changes and any migration notes. Review staged paths and content. Push only when authorized. Prefer a PR against `main`. Each passing push to main gets a release via Actions. Never recycle a tag, overwrite a release or rewrite shared history. Check the workflow and public release before reporting a version as available. Record tests, limitations, the changed files and rollback instructions in the handoff.
 
 ### Shipping changes for the maintainer

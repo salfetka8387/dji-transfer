@@ -189,8 +189,9 @@ def unpack_volumes(f, n, target, tmp, pulse):
                 sha = unpack(archive, n, out, f.get("sha"), pulse, length=archive.ends[-1])
             for d in f["parts"]:
                 check(d)
-        install(out, target, sha, pulse)
+        proof = install(out, target, sha, pulse)
         tmp.unlink(missing_ok=True)
+        return proof
     except zipfile.BadZipFile:
         raise ValueError("Архив повреждён или неполон. Проверь все тома в «Избранном».")
     finally:

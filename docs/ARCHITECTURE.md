@@ -46,4 +46,6 @@ The Desktop observer is deliberately separated from deletion decisions. It canno
 
 ## Safe changes
 
+Local checks bind a path and volume to the device, inode, length, modification time, change time and SHA-256 measured during transfer. The catalog keeps these records private. A completed ordered journal is usable only with a matching job, file version, source stamp and complete part set. Missing evidence blocks removal. The delete endpoint consumes a short-lived, single-use confirmation. It starts a separate service thread and returns immediately. The worker checks the saved receipt and current metadata, then advances the counter only after a successful removal. It never reads the media payload or persists a replayable delete command. Jobs waiting for space may resume after their own approved cleanup succeeds.
+
 Preserve the refusal to follow symlinks for media, revalidate metadata before committing a copy and keep the existing version usable on errors. Add generated fixtures for interrupted writes and partially delivered groups. Any new schema must remain readable by the previous release or include a tested backward migration.

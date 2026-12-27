@@ -304,13 +304,14 @@ function removalReady(rows) {
 }
 function removalReason(rows) {
   if (rows.some(r=>r.conflict)) return t('Обнаружены разные файлы с одним именем. Разреши конфликт в Finder.')
+  if (rows.some(r=>r.details.some(f=>f.snapshotMismatch))) return t('Файл изменился или нет сохранённой сверки. Удаление заблокировано.')
   return t('Удаление недоступно. Сначала заверши сверку всех выбранных файлов с «Избранным».')
 }
 function removeButton(rows, action='remove', value='', suffix='', style='red') {
-  const allowed=removalReady(rows)
+  const allowed=removalReady(rows) && !state.deleting
   const label=t('Удалить')+suffix
   const button=btn(action,label,'trash',allowed?style:'locked',value)
-  return allowed ? button : button.replace('<button ', '<button disabled title="'+esc(removalReason(rows))+'" ')
+  return allowed ? button : button.replace('<button ', '<button disabled title="'+esc(state.deleting?t('Дождись окончания удаления'):removalReason(rows))+'" ')
 }
 function dayItems(value) {
   return state.items.filter(r=>r.trip===trip && r.day===value)
@@ -664,11 +665,11 @@ function waitActions(j) {
     return `<div class="hold"><b>${t('Передано в очередь Telegram ·')} ${w.names.length} ${t('вложений')}</b>
     <p>${t('Оставь Telegram Desktop открытым. Дождись галочек у всех этих файлов в «Избранном». До подтверждения DJI сохранит временные копии и не будет отправлять их повторно.')}</p>
     <details><summary>${t('Показать список')}</summary>${files}</details>
-    <div class="actions">${open}${btn('sent',t('Подтвердить доставку всех'),'check','primary',j.id)}</div>
+    <div class="actions">${open}${btn('sent',t('Сверить с «Избранным»'),'check','primary',j.id)}</div>
     <p class="muted small">${t('После подтверждения DJI продолжит со следующей записи. Повторно прикреплять эти файлы не нужно.')}</p></div>`
   if (w.stage === 'send')
-    return `<div class="hold"><b>${t('Отправь файлы в «Избранное»')}</b><p>${w.manual ? t('Не удалось открыть окно отправки. Нажми «Показать файлы» и перетащи их в «Избранное».') : t('В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».')} ${t('Отправь без сжатия.')}${w.groupItems || w.names.length > 1 ? ' ' + t('Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.') : ''} ${t('После загрузки подтверди доставку здесь.')}</p>${files}
- <div class="actions">${btn('sent', t('Подтвердить отправку'), 'check', 'primary', j.id)}${btn('resend', t('Открыть в Telegram'), 'tg', 'light', j.id)}${btn('outbox', t('Показать файлы'), 'folder', 'soft', j.id)}</div>
+    return `<div class="hold"><b>${t('Отправь файлы в «Избранное»')}</b><p>${w.manual ? t('Не удалось открыть окно отправки. Нажми «Показать файлы» и перетащи их в «Избранное».') : t('В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».')} ${t('Отправь без сжатия.')}${w.groupItems || w.names.length > 1 ? ' ' + t('Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.') : ''} ${t('После загрузки сверь вложения здесь.')}</p>${files}
+ <div class="actions">${btn('sent', t('Сверить с «Избранным»'), 'check', 'primary', j.id)}${btn('resend', t('Открыть в Telegram'), 'tg', 'light', j.id)}${btn('outbox', t('Показать файлы'), 'folder', 'soft', j.id)}</div>
  <p class="muted small">${t('Для проверки по SHA-256 скачай отправленные вложения обратно в папку Telegram Desktop или во «Входящие» DJI и нажми «Сверить файлы».')}</p></div>`
   if (w.stage === 'space') {
     const candidates=state.items.filter(r=>w.cleanup.includes(r.id))
@@ -685,7 +686,7 @@ async function spaceReview(id) {
   dialog(
     t('Удалить с Mac и загрузить следующее?'),
     `<p>${t('DJI удалит без корзины только перечисленные копии из этой очереди. На Mac освободится до')} ${bytes(sum(p.detail), 2)}.</p>
- <p>${t('Перед удалением DJI сверит файлы с другой полной копией. Файлы на карте и в Telegram останутся.')}</p>
+ <p>${t('На карте и в Telegram файлы останутся.')}</p>
  <div class="flow">${p.detail.map((f) => `<div class="file">${esc(f.name)} · ${bytes(f.size, 2)}<small>${esc(f.path)}</small></div>`).join('')}</div>
  <p>${t('Дальше в очереди ·')} ${esc(j?.wait?.upcoming || '')}</p>`,
     btn('confirmSpace', t('Удалить с Mac и продолжить'), 'trash', 'danger', id),
@@ -696,12 +697,19 @@ function sentReview(id) {
   if (!j || j.state !== 'waiting' || j.wait?.stage !== 'send') throw Error(t('Задача изменилась'))
   confirmationPacket = j.wait.packet
   dialog(
-    t('Все файлы появились в «Избранном»?'),
-    `<p>${t('Проверь, что Telegram закончил отправку каждого вложения и сохранил его как файл.')}</p>
- <div class="flow">${j.wait.names.map((n) => `<div class="file">${esc(n)}</div>`).join('')}</div>
- <p>${t('Это подтвердит только доставку. Удаление останется недоступным до сверки всех файлов с «Избранным».')}</p>`,
-    btn('ack', t('Да, отправлено'), 'check', 'primary', id),
+    t('Сверка при выгрузке'),
+    `<p>${t('Сравни список с «Избранным» в Telegram Desktop. Размер в Telegram может округляться.')}</p>
+ <div class="flow">${j.wait.names.map(n => `<div class="file">${esc(n)}<small>${bytes(j.wait.sizes?.[n],3)}</small></div>`).join('')}</div>
+ <div class="audit-checks">
+   <label class="check"><input type="checkbox" value="files">${t('Имена и размеры совпадают')}</label>
+   <label class="check"><input type="checkbox" value="groups">${t('Все части и сопутствующие файлы на месте')}</label>
+   <label class="check"><input type="checkbox" value="delivery">${t('Все вложения отмечены как доставленные')}</label>
+ </div>`,
+    btn('audit', t('Подтвердить сверку'), 'check', 'primary', id).replace('<button ','<button disabled '),
   )
+  modal.querySelector('.audit-checks').onchange=()=>{
+    modal.querySelector('[data-act=audit]').disabled=modal.querySelectorAll('.audit-checks input:checked').length!==3
+  }
 }
 function queuePage() {
   return `<div class="between"><h1>${t('Очередь')}</h1>${btn('clear', t('Убрать завершённые'), '', 'soft')}</div><p class="sub">${t('Передачи продолжаются после закрытия вкладки.')}</p>${
@@ -789,6 +797,33 @@ function ops(rows, long = false) {
     removeButton(rows)
   )
 }
+async function submitRemoval(token,answer) {
+  const result=await api('/delete',{token,answer})
+  modal.close()
+  sel.clear()
+  state.deleting=true
+  state.removal=result.removal
+  $('#removal').innerHTML=removalPanel(result.removal)
+  await reload(true)
+  clearTimeout(pollTimer)
+  pollTimer=setTimeout(poll,350)
+}
+function removalPanel(job) {
+  if(!job) return ''
+  const running = job.state==='running'
+  const title = running ? t('Удаление файлов') : job.state==='error' ? t('Удаление остановлено') : t('Удаление завершено')
+  const percent=job.total ? Math.floor(100*job.removed/job.total) : 0
+  const where=job.locations.map(loc).join(', ')
+  const close=running?'':btn('dismissRemoval','','close','muted',job.id,t('Закрыть'))
+  const detail=job.error ? message(job.error) : running ? t('Можно закрыть окно. Удаление продолжится в фоне.') : ''
+  return `<section class="removal ${job.state}">
+    <div class="between"><strong>${title}</strong><b>${percent}%</b>${close}</div>
+    <div class="between"><span>${job.day ? date(job.day,true)+' · ' : ''}${esc(where)}</span>
+      <span>${t('Удалено')} ${job.removed}/${job.total}</span></div>
+    <div class="removal-bar" role="progressbar" aria-label="${title}" aria-valuenow="${job.removed}" aria-valuemin="0" aria-valuemax="${job.total}">
+      <i style="width:${percent}%"></i></div>
+    ${detail ? '<small>'+esc(detail)+'</small>' : ''}</section>`
+}
 function render(reset = false) {
   if (!state?.ready) {
     $('#notice').textContent = state?.warning || ''
@@ -804,8 +839,8 @@ function render(reset = false) {
   if (day === undefined || (day && !days.includes(day))) day = days.at(-1)
   scope = state.items.filter(viewRows)
   sidebar()
-  $('#notice').textContent =
-    message(state.warning || state.tgError) || (state.deleting ? t('Проверяю копии перед удалением…') : '')
+  $('#removal').innerHTML = removalPanel(state.removal)
+  $('#notice').textContent = message(state.warning || state.tgError) || ''
   if (view !== 'queue' && state.jobs.some((j) => j.state === 'waiting' && !j.live)) {
     $('#notice').insertAdjacentHTML(
       'beforeend',
@@ -1066,7 +1101,7 @@ function review() {
     danger ? t('Подтверди удаление последней копии') : t('Удалить выбранные файлы?'),
     `<p>${plan.day ? date(plan.day,true)+' · ':''}${esc(locations.join(' · '))} · ${plan.detail.length} · ${bytes(sum(plan.detail))}</p>
  ${danger ? `<p class="warn">${t('Для')} ${plan.last.length} ${t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')}</p>` : ''}
- <p>${t('Файлы будут удалены без корзины. Перед удалением приложение ещё раз проверит копии.')}</p>
+ <p>${t('Файлы будут удалены без корзины. Остальные копии сохранятся.')}</p>
  <div class="flow">${plan.detail
    .map(
      (f) =>
@@ -1244,12 +1279,11 @@ async function doAction(a, v) {
   if (a === 'confirmDelete') {
     const answer = $('#answer')?.value || 'ok'
     if (plan.last.length && answer !== t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
-    $('#err').textContent = t('Проверяю файлы. Это может занять несколько минут.')
-    await api('/delete', { token: plan.token, answer: plan.last.length ? 'УДАЛИТЬ' : answer })
-    modal.close()
-    sel.clear()
+    await submitRemoval(plan.token,plan.last.length ? 'УДАЛИТЬ' : answer)
+  }
+  if (a === 'dismissRemoval') {
+    await api('/dismiss-removal',{id:v})
     await reload(true)
-    notify(t('Выбранные копии удалены'))
   }
   if (a === 'enqueue' || a === 'sync') {
     await api('/add', {
@@ -1277,15 +1311,17 @@ async function doAction(a, v) {
   }
 
   if (a === 'sent') sentReview(v)
+  if (a === 'audit') {
+    const checks=[...modal.querySelectorAll('.audit-checks input:checked')].map(i=>i.value)
+    await api('/control',{op:'audit',id:v,packet:{packet:confirmationPacket,checks}})
+    modal.close()
+    await reload(true)
+  }
   if (a === 'spaceplan') await spaceReview(v)
   if (a === 'confirmSpace') {
     if (spaceRequest?.id !== v) throw Error(t('Проверь список заново'))
-    $('#err').textContent = t('Сверяю копии перед удалением…')
-    await api('/delete', { token: spaceRequest.token, answer: 'ok' })
+    await submitRemoval(spaceRequest.token,'ok')
     spaceRequest = null
-    modal.close()
-    await api('/control', { id: v, op: 'resume' })
-    await reload(true)
   }
   if (['pause', 'resume', 'resend', 'ack', 'cancel', 'clear'].includes(a)) {
     await api('/control', { op: a, id: v, packet: a === 'ack' ? confirmationPacket : undefined })
@@ -1368,10 +1404,12 @@ function routeTelegram() {
   if (!modal.open) telegramDialog()
 }
 window.addEventListener('hashchange', routeTelegram)
+let pollTimer
 async function poll() {
   await reload()
   routeTelegram()
-  setTimeout(poll, state?.jobs.some((j) => j.state === 'running') || !state?.ready ? 900 : state?.jobs.some(j => j.live?.active) ? 2000 : 3500)
+  clearTimeout(pollTimer)
+  pollTimer=setTimeout(poll, state?.deleting ? 350 : state?.jobs.some((j) => j.state === 'running') || !state?.ready ? 900 : state?.jobs.some(j => j.live?.active) ? 2000 : 3500)
 }
 poll()
 
@@ -1498,6 +1536,22 @@ function translationCatalog() {
     ["мин", ["min", "分钟"]],
     ["ч", ["h", "小时"]],
     ["/с", ["/s", "/秒"]],
+    ["Сверка при выгрузке", ["Verify during upload", "上传时核对"]],
+    ["Сначала сверь имена, размеры, группы и доставку.", ["Check names, sizes, groups and delivery first.", "请先核对名称、大小、分组与送达状态。"]],
+    ["Файл изменился или нет сохранённой сверки. Удаление заблокировано.", ["A file changed or its verification record is missing. Deletion is locked.", "文件已更改或缺少核对记录。删除已锁定。"]],
+    ["Сравни список с «Избранным» в Telegram Desktop. Размер в Telegram может округляться.", ["Compare these files with Saved Messages in Telegram Desktop. Telegram may round file sizes.", "请与 Telegram 桌面版收藏夹中的附件进行比对。Telegram 显示的大小可能会取整。"]],
+    ["Имена и размеры совпадают", ["Names and sizes match", "名称和大小一致"]],
+    ["Все части и сопутствующие файлы на месте", ["All volumes and sidecars are present", "分卷和附属文件均已齐全"]],
+    ["Все вложения отмечены как доставленные", ["All attachments show delivery marks", "所有附件均显示已送达"]],
+    ["Подтвердить сверку", ["Confirm verification", "确认核对结果"]],
+    ["Сверить с «Избранным»", ["Check Saved Messages", "核对收藏夹"]],
+    ["Удаление файлов", ["Deleting files", "正在删除文件"]],
+    ["Удаление завершено", ["Deletion complete", "删除完成"]],
+    ["Удаление остановлено", ["Deletion stopped", "删除已停止"]],
+    ["Удалено", ["Deleted", "已删除"]],
+    ["Можно закрыть окно. Удаление продолжится в фоне.", ["You can close this window. Deletion continues in the background.", "可以关闭此窗口。删除将在后台继续。"]],
+    ["На карте и в Telegram файлы останутся.", ["The files will remain on the card and in Telegram.", "存储卡和 Telegram 中的文件将保留。"]],
+    ["Файлы будут удалены без корзины. Остальные копии сохранятся.", ["These files will bypass the Trash. Other copies will stay in place.", "文件将被永久删除，不会移入废纸篓。其他副本会保留。"]],
     ["Сверка завершена", ["Checks complete", "核对完成"]],
     ["Доставка завершена", ["Delivery complete", "已全部送达"]],
     ["Приостановлено", ["Paused", "已暂停"]],
@@ -1572,7 +1626,7 @@ function translationCatalog() {
     ["В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».", ["Choose Saved Messages in Telegram Desktop. If the chat picker is missing, drag the attachments from Show files.", "请在 Telegram 桌面版中选择收藏夹。如果未显示会话列表，请从“显示文件”拖入附件。"]],
     ["Отправь без сжатия.", ["Send without compression.", "请以原文件发送，不要压缩。"]],
     ["Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.", ["Keep Group items enabled to keep each recording and its LRF together.", "请保持开启“分组发送”，以便将同一条记录的分卷和 LRF 放在一起。"]],
-    ["После загрузки подтверди доставку здесь.", ["Confirm delivery here after uploading.", "上传完成后在此确认送达。"]],
+    ["После загрузки сверь вложения здесь.", ["Check the attachments here after uploading.", "上传完成后请在此核对附件。"]],
     ["Подтвердить отправку", ["Confirm delivery", "确认送达"]],
     ["Открыть в Telegram", ["Open in Telegram", "在 Telegram 中打开"]],
     ["Показать файлы", ["Show files", "显示文件"]],

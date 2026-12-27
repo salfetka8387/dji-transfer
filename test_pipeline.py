@@ -138,7 +138,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(list(self.dcim.glob("*"))), 4)
         with self.assertRaises(ValueError):
             self.e.delete(ticket["token"], "ok")
-        self.e.control(j["id"], "resume")
+        self.assertEqual(j["state"], "queued")
         self.run_worker("send")
         self.assertEqual(len(self.batches), 2)
         self.ack()
@@ -356,3 +356,69 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(set(j["done"])), 4)
             for p in self.dcim.iterdir():
                 self.assertEqual(p.read_bytes(), (output / p.name).read_bytes())
+
+    def audited_upload(self):
+        j = self.add("archive", self.first)
+        self.run_worker("send")
+        packet = j["wait"]["packet"]
+        checks = ["files", "groups", "delivery"]
+        with self.assertRaises(ValueError):
+            self.e.control(j["id"], "audit", dict(packet=packet, checks=checks[:2]))
+        with self.assertRaises(ValueError):
+            self.e.control(j["id"], "audit", dict(packet="expired", checks=checks))
+        self.assertEqual(j["state"], "waiting")
+        self.e.control(j["id"], "audit", dict(packet=packet, checks=checks))
+        self.run_worker()
+        self.assertTrue(all(f["receiptChecked"] for f in self.lib.view()["items"][0]["details"]))
+
+    def test_audit_is_bound_at_upload_no_media_reads_on_delete(self):
+        self.audited_upload()
+        self.assertTrue(all(d["desktopAuditedAt"] for d in self.lib.data["remote"]))
+        # A fresh app must reuse the proof, including that of the camera original.
+        lib = Library(self.root, self.root / "DJI", lambda: {"sdtest": self.card})
+        engine = Engine(lib)
+        lib.scan()
+        with patch("transfers.digest", side_effect=AssertionError("unexpected content scan")):
+            ticket = engine.plan([self.first], ["mac"])
+            self.assertFalse(ticket["last"])
+            engine.delete(ticket["token"], "ok")
+        self.assertEqual(len(list(self.dcim.iterdir())), 2)
+        self.assertFalse(list(lib.root.rglob("*.MP4")))
+        self.assertEqual(engine.view()["removal"]["removed"], 2)
+        with self.assertRaises(ValueError):
+            engine.dismiss_removal("stale")
+        engine.dismiss_removal(engine.view()["removal"]["id"])
+        self.assertIsNone(engine.view()["removal"])
+
+    def test_partial_failure_reports_actual_progress_and_never_replays(self):
+        self.audited_upload()
+        ticket = self.e.plan([self.first], ["mac"])
+        unlink = os.unlink
+        calls = []
+
+        def fail_second(path, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None:
+                calls.append(path)
+                if len(calls) == 2:
+                    raise PermissionError("simulated failure")
+            return unlink(path, *args, **kwargs)
+
+        with patch("transfers.os.unlink", side_effect=fail_second), self.assertRaises(PermissionError):
+            self.e.delete(ticket["token"], "ok")
+        status = self.e.view()["removal"]
+        self.assertEqual((status["state"], status["removed"], status["total"]), ("error", 1, 2))
+        self.assertFalse(self.e.deleting)
+        self.assertEqual(len([p for p in self.lib.root.rglob("*") if p.is_file()]), 1)
+        other = Engine(self.lib)
+        self.assertIsNone(other.view()["removal"])
+        with self.assertRaises(ValueError):
+            other.delete(ticket["token"], "ok")
+
+    def test_stale_metadata_or_missing_proof_keeps_original(self):
+        self.audited_upload()
+        ticket = self.e.plan([self.first], ["sdtest"])
+        self.lib.data["copyProofs"].clear()
+        with self.assertRaises(ValueError):
+            self.e.delete(ticket["token"], "ok")
+        self.assertEqual(self.e.view()["removal"]["removed"], 0)
+        self.assertEqual(len(list(self.dcim.iterdir())), 2)

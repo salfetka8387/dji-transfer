@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from telethon import types
 from telethon.client.downloads import DownloadMethods
 
-from storage import Library
+from storage import Library, sig
 from transfers import Engine, Stop, download
 
 
@@ -168,6 +168,8 @@ class Offline(unittest.TestCase):
                  desktopConfirmed=True, desktopAuditedAt=1)
             for p in (self.src, self.lrf)
         ]
+        for p in (self.src, self.lrf):
+            self.lib.remember("sd01", p, (hashlib.sha256(p.read_bytes()).hexdigest(), sig(p)))
         self.lib.scan()
 
     def test_no_receipt_or_partial_receipt_blocks_removal_everywhere(self):
@@ -197,9 +199,9 @@ class Offline(unittest.TestCase):
         self.audit_desktop()
         self.lrf.write_bytes(b"other")
         self.lib.scan()
-        ticket = self.e.plan([self.ident], ["sd01"])
-        with self.assertRaisesRegex(ValueError, "отличается"):
-            self.e.delete(ticket["token"], "УДАЛИТЬ")
+        with self.assertRaisesRegex(ValueError, "заблокировано"):
+            self.e.plan([self.ident], ["sd01"])
+        self.assertFalse(all(f["receiptChecked"] for f in self.lib.view()["items"][0]["details"]))
         self.assertTrue(self.src.exists() and self.lrf.exists())
 
     def test_last_approval_expiry_change(self):
@@ -220,10 +222,10 @@ class Offline(unittest.TestCase):
     def test_surviving_copy_must_match(self):
         self.job("copy")
         self.audit_desktop()
+        a = self.e.plan([self.ident], ["sd01"])
         p = next(self.lib.root.rglob("*.OSV"))
         p.write_bytes(b"X" * len(self.raw))
         self.lib.scan()
-        a = self.e.plan([self.ident], ["sd01"])
         with self.assertRaises(ValueError):
             self.e.delete(a["token"], "ok")
         self.assertEqual(self.src.read_bytes(), self.raw)

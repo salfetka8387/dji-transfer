@@ -83,14 +83,42 @@ class LocationTest(unittest.TestCase):
         self.assertEqual(len(self.plan()['detail']),1)
         self.assertTrue(self.engine.view()['jobs'][0]['hidden'])
 
-    def test_connected_survivor_is_rechecked_before_removing_either_link(self):
+    def test_changed_survivor_invalidates_staging_ticket_before_removing_either_link(self):
         self.lib.root.mkdir(exist_ok=True)
         saved=self.lib.root/self.name
-        saved.write_bytes(b'another')
+        saved.write_bytes(b'example')
+        self.lib.remember('mac',saved,(self.doc['sha'],sig(saved)))
         self.lib.scan()
         plan=self.plan()
         self.assertEqual(plan['last'],[])
+        saved.write_bytes(b'another')
         with self.assertRaises(ValueError):
             self.engine.delete(plan['token'],'ok')
         self.assertTrue(all(p.exists() for p in self.paths))
         self.assertEqual(saved.read_bytes(),b'another')
+
+    def test_staged_confirmation_uses_snapshot_without_hashing_again(self):
+        from unittest.mock import patch
+        with patch("transfers.digest", side_effect=AssertionError("unexpected content scan")):
+            ticket = self.plan()
+            self.engine.delete(ticket["token"], "УДАЛИТЬ")
+        self.assertEqual(self.engine.view()["removal"]["removed"], 1)
+        self.assertFalse(any(p.exists() for p in self.paths))
+
+    def test_legacy_ordered_session_can_reuse_bound_card_snapshot(self):
+        from live_progress import ordered_proofs
+        src = self.paths[0]
+        item = dict(n=self.name, day=self.doc["day"], loc="sd123", record="a",
+                    stamp=sig(src), size=src.stat().st_size, version="before-upload")
+        data = dict(job="a", status="done", confirmed=[self.name], entries=[item], card=str(src.parent))
+        save(self.root/"done.json", data)
+        job = dict(id="a", state="done", entries=[["a",self.name,"sd123","before-upload"]],
+                   verifiedParts={"part":dict(self.doc, record="a", file=self.name)})
+        self.lib.ordered_proofs = ordered_proofs(self.base, [job])
+        original = dict(path=str(src), sig=sig(src))
+        self.assertEqual(self.lib.known_sha("sd123", original), self.doc["sha"])
+        self.assertIsNone(self.lib.known_sha("sdother", original))
+        src.write_bytes(b"changed")
+        self.assertIsNone(self.lib.known_sha("sd123",dict(path=str(src), sig=sig(src))))
+        job["entries"][0][-1] = "different"
+        self.assertFalse(ordered_proofs(self.base, [job]))

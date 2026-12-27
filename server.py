@@ -57,7 +57,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # A closed tab must not affect an accepted operation.
+            pass
 
     def access(self):
         return self.headers.get("Host") == self.server.origin[7:] and self.headers.get("X-DJI") == TOKEN
@@ -152,7 +156,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/plan":
             return e.plan(ids, d["locations"])
         elif path == "/delete":
-            e.delete(d["token"], d.get("answer"))
+            return e.delete(d["token"], d.get("answer"), background=True)
+        elif path == "/dismiss-removal":
+            e.dismiss_removal(d["id"])
         elif path == "/login":
             need(e.tg.gate.acquire(False), "Дождись завершения операции Telegram")
             try:

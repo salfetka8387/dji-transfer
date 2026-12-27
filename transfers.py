@@ -58,10 +58,14 @@ def digest(path, pulse, phase="Проверка"):
 
 
 def install(part, target, expected, pulse):
+    stamp = sig(part)
     need(digest(part, pulse) == expected, "Копия не совпадает с оригиналом")
     if target.exists():
+        stamp = sig(target)
         need(digest(target, pulse) == expected, "Файл с таким именем уже существует и отличается")
+        need(sig(target) == stamp, "Файл изменился во время проверки")
     else:
+        need(sig(part) == stamp, "Файл изменился во время проверки")
         os.link(part, target, follow_symlinks=False)
         fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -69,14 +73,21 @@ def install(part, target, expected, pulse):
         finally:
             os.close(fd)
     part.unlink()
+    current = sig(target)
+    need(stamp[:4] == current[:4], "Файл изменился во время проверки")
+    return expected, current
 
 
 def copy_file(f, target, tmp, pulse):
     path = check(f)
     need(f["size"] > 0, "Пустой исходный файл")
     if target.exists():
-        need(digest(path, pulse) == digest(target, pulse), "В медиатеке есть другой файл с таким именем")
-        return
+        stamp = sig(target)
+        sha = digest(path, pulse)
+        need(sha == digest(target, pulse), "В медиатеке есть другой файл с таким именем")
+        check(f)
+        need(sig(target) == stamp, "Файл изменился во время проверки")
+        return sha, stamp
     previous = sig(tmp)[2] if tmp.exists() else 0
     space(target.parent, f["size"] - previous)
     h = hashlib.sha256()
@@ -101,7 +112,28 @@ def copy_file(f, target, tmp, pulse):
         need(dst.tell() == f["size"], "Файл скопирован не полностью")
     check(f)
     os.utime(tmp, ns=(f["sig"][3], f["sig"][3]))
-    install(tmp, target, h.hexdigest(), pulse)
+    return install(tmp, target, h.hexdigest(), pulse)
+
+
+def import_copy(lib, loc, source, target, tmp, pulse):
+    sha, stamp = copy_file(source, target, tmp, pulse)
+    lib.remember(loc, check(source), (sha, source["sig"]))
+    lib.remember("mac", target, (sha, stamp))
+
+
+def upload_digest(lib, versions, source, pulse):
+    """Complete the local check before handoff. Reuse hashes computed during import."""
+    expected = None
+    for loc, f in [(source, versions[source])] + [(l, f) for l, f in versions.items()
+            if l != source and f.get("path") and not f.get("offline")]:
+        path = check(f)
+        sha = lib.known_sha(loc, f)
+        if not sha:
+            sha = digest(path, pulse, "Сверка при выгрузке")
+            lib.remember(loc, path, (sha, f["sig"]))
+        need(expected is None or expected == sha, "Обнаружены разные файлы с одним именем. Разреши конфликт в Finder.")
+        expected = sha
+    return expected
 
 
 def unpack(path, n, out, sha, pulse, length=None):
@@ -168,33 +200,32 @@ async def download(cloud, client, n, f, target, tmp, pulse):
         out.unlink(missing_ok=True)
         try:
             sha = unpack(tmp, n, out, f.get("sha"), pulse)
-            install(out, target, sha, pulse)
+            proof = install(out, target, sha, pulse)
             tmp.unlink()
+            return proof
         except zipfile.BadZipFile:
             tmp.unlink(missing_ok=True)
             raise ValueError("Архив повреждён или не хватает последней части. Оригиналы сохранены.")
         finally:
             out.unlink(missing_ok=True)
     else:
-        install(tmp, target, f.get("sha") or h.hexdigest(), pulse)
+        return install(tmp, target, f.get("sha") or h.hexdigest(), pulse)
 
 
 
-def remove_staging(targets):
+def remove_staging(targets, advance):
     """Check the whole selection before removing a single link."""
     paths = []
+    ends = set()
     for location, group in targets:
         need(location == "staged", "Проверь папку временных файлов")
-        survivor = group["survivor"]
-        if survivor:
-            need(digest(check(survivor), lambda *_: None) == group["sha"], "Другая копия отличается. Удаление остановлено.")
         for member in group["members"]:
             aliases = member["aliases"]
             first = check(aliases[0])
-            need(digest(first, lambda *_: None) == member["sha"], "Временная часть изменилась")
             for f in aliases:
                 need(check(f).samefile(first), "Временная часть изменилась")
                 paths.append(f)
+        ends.add(len(paths))
     need(len(paths) == len({f["path"] for f in paths}), "Проверь папку временных файлов")
     for _,group in targets:
         if group["survivor"]:
@@ -202,7 +233,7 @@ def remove_staging(targets):
     for f in paths:
         check(f)
     touched = set()
-    for f in paths:
+    for index, f in enumerate(paths, 1):
         path = Path(f["path"])
         fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -216,6 +247,8 @@ def remove_staging(targets):
             touched.add(inode)
         finally:
             os.close(fd)
+        if index in ends:
+            advance()
 
 
 class Stop(Exception):
@@ -230,7 +263,10 @@ class Engine:
         self.wake = threading.Event()
         self.file = lib.base / "jobs.json"
         self.jobs = load(self.file, [])
+        from live_progress import ordered_proofs
+        lib.ordered_proofs = ordered_proofs(lib.base, self.jobs)
         self.tokens = {}
+        self.removal = None
         self.deleting = False
         self.active = None
         self.temp = folder(lib.base, "scratch")
@@ -273,6 +309,7 @@ class Engine:
                 telegram=self.tg.status,
                 tgError=self.tg.error,
                 deleting=self.deleting,
+                removal=dict(self.removal) if self.removal else None,
             )
 
     def entries(self, action, ids, source=None):
@@ -415,10 +452,14 @@ class Engine:
                 j = next((j for j in self.jobs if j["id"] == ident), None)
                 need(j is not None, "Нет такой задачи")
                 state = j["state"]
-                if op in ("resume", "resend", "ack") and j.get("wait", {}).get("stage") == "ordered":
+                if op in ("resume", "resend", "ack", "audit") and j.get("wait", {}).get("stage") == "ordered":
                     raise ValueError("Отправка уже идёт по порядку в Telegram Desktop.")
-                if op in ("resume", "resend", "ack") and state in ("error", "paused", "waiting"):
-                    if op == "ack":
+                if op in ("resume", "resend", "ack", "audit") and state in ("error", "paused", "waiting"):
+                    if op in ("ack", "audit"):
+                        if op == "audit":
+                            need(isinstance(packet, dict) and packet.get("checks") == ["files", "groups", "delivery"],
+                                 "Сначала сверь имена, размеры, группы и доставку.")
+                            packet = packet.get("packet")
                         need(
                             state == "waiting"
                             and j.get("wait", {}).get("stage") == "send"
@@ -427,6 +468,8 @@ class Engine:
                             "Проверь отправляемые файлы заново.",
                         )
                         pipeline.ensure_idle(self,j)
+                        if op == "audit":
+                            j["outgoing"]["auditedAt"] = int(time.time())
                         j["outgoing"]["ack"] = True
                     if op == "resend":
                         need(j.get("outgoing"), "Нет подготовленных файлов")
@@ -593,15 +636,15 @@ class Engine:
                     if action != "upload":
                         target = self.lib.target(r) / n
                 if action in ("copy", "collect"):
-                    copy_file(f, target, tmp, pulse)
+                    import_copy(self.lib, loc, f, target, tmp, pulse)
                 elif action == "upload":
-                    path = check(f)
-                    sha = digest(path, pulse, "Подготовка к отправке")
+                    sha = upload_digest(self.lib, fs, loc, pulse)
                     if f["size"] > self.tg.limit:
                         space(self.temp, self.tg.limit)
                     await self.tg.upload(client, n, f, r["day"], sha, pulse)
                 elif action == "download":
-                    await download(self.tg, client, n, f, target, tmp, pulse)
+                    proof = await download(self.tg, client, n, f, target, tmp, pulse)
+                    self.lib.remember("mac", target, proof)
                 j["done"].append(i)
                 with self.lock:
                     self.persist()
@@ -609,19 +652,20 @@ class Engine:
 
     def deletion(self, ids, locations):
         receipts = []
-        expected = []
         for ident in dict.fromkeys(ids):
             row = self.lib.rows.get(ident)
             need(row and not row.get("conflict"), "Список изменился или есть конфликт имён")
             files = row["files"]
             need(files and all(receipt_checked(fs) for fs in files.values()),
                  "Удаление недоступно. Сначала заверши сверку всех выбранных файлов с «Избранным».")
+            need(all(self.lib.bound(fs) for fs in files.values()),
+                 "Файл изменился или нет сохранённой сверки. Удаление заблокировано.")
             receipts.extend((ident, n, fs["tg"]) for n, fs in sorted(files.items()))
         need(receipts, "В выбранных местах нет этих файлов")
         if "staged" in locations:
             from live_progress import staged_removal
             need(list(locations) == ["staged"], "Выбери одно хранилище")
-            return (*staged_removal(self,ids), key(receipts), expected)
+            return (*staged_removal(self,ids), key(receipts))
         busy = {e[0] for j in self.jobs if j["state"] not in ("done","cancelled")
                 for i,e in enumerate(j.get("entries",[])) if i not in j.get("done",[])}
         need(not busy.intersection(ids),"Некоторые файлы уже в очереди")
@@ -643,9 +687,6 @@ class Engine:
                     else:
                         need(l in ["mac", "work", "export"] or l in self.lib.drives, "Носитель отключён")
                         check(f)
-                        if fs["tg"].get("sha"):
-                            need(f["size"] == fs["tg"]["size"], "Другая копия отличается. Удаление остановлено.")
-                            expected.append((f, fs["tg"]["sha"]))
                     targets.append([l, f])
                     detail.append(
                         dict(
@@ -684,84 +725,125 @@ class Engine:
                 else:
                     last.append(n)
         need(targets, "В выбранных местах нет этих файлов")
-        return targets, last, detail, witnesses, key(receipts), expected
+        return targets, last, detail, witnesses, key(receipts)
 
-    def plan(self, ids, locations):
+    def plan(self, ids, locations, resume=None):
         with self.lock, self.lib.lock:
             need(not self.deleting and not self.active, "Дождись остановки передачи")
-            targets, last, detail, witnesses, receipt, _ = self.deletion(ids, locations)
+            targets, last, detail, witnesses, receipt = self.deletion(ids, locations)
             now = time.monotonic()
-            self.tokens = {k: v for k, v in self.tokens.items() if v[0] > now}
+            self.tokens = {k: v for k, v in self.tokens.items() if v["expires"] > now}
             token = secrets.token_urlsafe()
-            self.tokens[token] = (now + 300, list(ids), list(locations), key([targets, last, witnesses, receipt]))
+            days = {self.lib.rows[i]["day"] for i in ids}
+            self.tokens[token] = dict(
+                expires=now + 300, ids=list(ids), locations=list(locations),
+                identity=key([targets, last, witnesses, receipt]), last=bool(last),
+                total=len(detail), size=sum(d["size"] for d in detail),
+                day=next(iter(days)) if len(days) == 1 else None, resume=resume,
+            )
             return dict(token=token, last=last, detail=detail)
 
-    def delete(self, token, answer):
+    def delete(self, token, answer, background=False):
+        """Accept confirmation once. No destructive operation is replayed on launch."""
         with self.lock:
             need(not self.deleting and not self.active, "Идёт передача. Дождись завершения.")
             ticket = self.tokens.pop(token, None)
-            need(ticket and time.monotonic() < ticket[0], "Подтверди удаление заново")
+            need(ticket and time.monotonic() < ticket["expires"], "Подтверди удаление заново")
+            need(answer == ("УДАЛИТЬ" if ticket["last"] else "ok"), "Нужно дополнительное подтверждение")
             self.deleting = True
-        try:
-            self.lib.scan()
-            with self.lib.lock:
-                targets, last, detail, witnesses, receipt, expected = self.deletion(ticket[1], ticket[2])
-                need(key([targets, last, witnesses, receipt]) == ticket[3], "Копии изменились. Подтверди заново.")
-            need(answer == ("УДАЛИТЬ" if last else "ok"), "Нужно дополнительное подтверждение")
-
-            if ticket[2] == ["staged"]:
-                remove_staging(targets)
-                return
-
-            hashes = {}
-
-            def proof(f):
-                if not f.get("path"):
-                    return f["sha"]
-                path = check(f)
-                if path not in hashes:
-                    hashes[path] = digest(path, lambda *x: None)
-                return hashes[path]
-
-            for f, sha in expected:
-                need(proof(f) == sha, "Другая копия отличается. Удаление остановлено.")
-            for a, b in witnesses:
-                need(proof(a) == proof(b), "Другая копия отличается. Удаление остановлено.")
-            docs = [p for l, f in targets if l == "tg" for p in f["parts"]]
-            keep = [p for a, b in witnesses if not b.get("path") for p in b["parts"]]
-            if docs or keep:
-
-                async def remove():
-                    async with self.tg.connected() as cl:
-                        if keep:
-                            await self.tg.fetch(cl, keep)
-                        for a, b in witnesses:
-                            if b.get("path"):
-                                check(b)
-                        if docs:
-                            await self.tg.remove(cl, docs)
-
-                with self.tg.gate:
-                    asyncio.run(remove())
-            for a, b in witnesses:
-                if b.get("path"):
-                    check(b)
-            for l, f in targets:
-                if l == "tg":
-                    continue
-                p = check(f)
-                fd = os.open(p.parent, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+            self.removal = dict(id=uuid.uuid4().hex, state="running", removed=0, error="",
+                                **{k: ticket[k] for k in ("total", "size", "day", "locations")})
+            if background:
+                worker = threading.Thread(target=self._execute_removal, args=(ticket, True),
+                                          name="DJI removal", daemon=False)
                 try:
-                    st = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
-                    need(
-                        [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns] == f["sig"],
-                        "Носитель изменился",
-                    )
-                    os.unlink(p.name, dir_fd=fd)
-                finally:
-                    os.close(fd)
-        finally:
+                    worker.start()
+                except Exception:
+                    self.deleting = False
+                    self.removal = None
+                    raise
+                return dict(started=True, id=self.removal["id"], removal=dict(self.removal))
+        self._execute_removal(ticket, False)
+
+    def dismiss_removal(self, ident):
+        with self.lock:
+            need(self.removal and not self.deleting and self.removal["id"] == ident, "Статус задачи изменился")
+            self.removal = None
+
+    def _advance_removal(self, count=1):
+        with self.lock:
+            self.removal["removed"] += count
+
+    def _execute_removal(self, ticket, background):
+        error = ""
+        try:
             try:
+                # Refresh metadata only. Contents were checked during the transfer.
                 self.lib.scan()
+                with self.lib.lock:
+                    targets, last, _, witnesses, receipt = self.deletion(ticket["ids"], ticket["locations"])
+                    need(key([targets, last, witnesses, receipt]) == ticket["identity"],
+                         "Копии изменились. Подтверди заново.")
+                if ticket["locations"] == ["staged"]:
+                    remove_staging(targets, self._advance_removal)
+                else:
+                    self._remove_files(targets, witnesses)
             finally:
+                self.lib.scan()
+            if ticket["resume"]:
+                with self.lock:
+                    job = next((j for j in self.jobs if j["id"] == ticket["resume"]), None)
+                    if (job and job["state"] == "waiting" and job.get("wait", {}).get("stage") == "space"
+                            and job["wait"].get("cleanup") == ticket["ids"]):
+                        self.control(job["id"], "resume")
+        except Exception as exc:
+            error = fail(exc) or "Удаление остановлено"
+            if not background:
+                raise
+        finally:
+            with self.lock:
+                self.removal.update(state="error" if error else "done", error=error)
                 self.deleting = False
+                self.wake.set()
+
+    def _remove_files(self, targets, witnesses):
+        docs = [p for l, f in targets if l == "tg" for p in f["parts"]]
+        keep = [p for a, b in witnesses if not b.get("path") for p in b["parts"]]
+        if docs or keep:
+            pending = [{d["id"] for d in f["parts"]} for loc, f in targets if loc == "tg"]
+
+            def removed_batch(ids):
+                for group in pending:
+                    if group:
+                        group.difference_update(ids)
+                        if not group:
+                            self._advance_removal()
+
+            async def remove():
+                async with self.tg.connected() as cl:
+                    if keep:
+                        await self.tg.fetch(cl, keep)
+                    for _, survivor in witnesses:
+                        if survivor.get("path"):
+                            check(survivor)
+                    if docs:
+                        await self.tg.remove(cl, docs, removed_batch)
+
+            with self.tg.gate:
+                asyncio.run(remove())
+        for _, survivor in witnesses:
+            if survivor.get("path"):
+                check(survivor)
+        for loc, f in targets:
+            if loc == "tg":
+                continue
+            p = check(f)
+            fd = os.open(p.parent, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+            try:
+                st = os.stat(p.name, dir_fd=fd, follow_symlinks=False)
+                need([st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns] == f["sig"],
+                     "Носитель изменился")
+                os.unlink(p.name, dir_fd=fd)
+                self._advance_removal()
+            finally:
+                os.close(fd)

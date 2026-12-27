@@ -84,7 +84,8 @@ def batch_space(engine, entries, action, limit, j):
 def safe_claim(engine, j, ident):
     created = j.get("createdFiles", {}).get(ident, {})
     row = engine.lib.rows.get(ident)
-    if not created or not row or row.get("conflict") or not all(receipt_checked(fs) for fs in row["files"].values()):
+    if not created or not row or row.get("conflict") or not all(
+            receipt_checked(fs) and engine.lib.bound(fs) for fs in row["files"].values()):
         return False
     mac = {n: v["mac"] for n, v in row["files"].items() if "mac" in v}
     if not mac or any(n not in created or key(f) != created[n] for n, f in mac.items()):
@@ -134,7 +135,7 @@ def confirm_cleanup(engine, jid):
                 candidates and all(safe_claim(engine, j, i) for i in candidates),
                 "Файлы изменились. Проверь хранилища.",
             )
-            result = engine.plan(candidates, ["mac"])
+            result = engine.plan(candidates, ["mac"], resume=jid)
             need(not result["last"], "Копия недоступна. Ничего не удалено.")
             return result
 
@@ -170,6 +171,7 @@ def waiting_send(engine, j):
         manual=o.get("manual", False),
         submitted=o.get("submitted",False),
         names=[d["name"] for d in o["docs"] if not d.get("verified")],
+        sizes={d["name"]: d["size"] for d in o["docs"] if not d.get("verified")},
         groupItems=sum(not d.get("verified") for d in o["docs"]) > 1,
         packet=o["packet"],
         folder=str(desk_folder(engine, j)),
@@ -207,6 +209,8 @@ def pending_send(engine, j, pulse):
             continue
         if outgoing.get("ack"):
             doc["confirmed"] = True
+            if outgoing.get("auditedAt"):
+                doc["desktopAuditedAt"] = outgoing["auditedAt"]
             continue
         path = desktop.receipt_file(doc["name"], outgoing["since"], doc["size"])
         if path:
@@ -358,7 +362,7 @@ def desktop_inputs(lib, group):
 
 
 async def run(engine, j, pulse):
-    from transfers import fingerprint, copy_file, digest, download
+    from transfers import fingerprint, import_copy, upload_digest, download
 
     action = j["action"]
     is_upload = action == "archive"
@@ -440,17 +444,18 @@ async def run(engine, j, pulse):
                     check(prior)
                 elif loc == "tg":
                     if client:
-                        await download(engine.tg, client, n, f, target, tmp, pulse)
+                        proof = await download(engine.tg, client, n, f, target, tmp, pulse)
                     else:
                         desktop_file = inputs[i]
                         if len(desktop_file["parts"]) > 1:
-                            desktop.unpack_volumes(desktop_file, n, target, tmp, pulse)
+                            proof = desktop.unpack_volumes(desktop_file, n, target, tmp, pulse)
                         else:
                             adapter = desktop.DesktopSource()
-                            await download(adapter, adapter, n, desktop_file, target, tmp, pulse)
+                            proof = await download(adapter, adapter, n, desktop_file, target, tmp, pulse)
+                    lib.remember("export" if action == "dayrestore" else "mac", target, proof)
                 else:
                     existed = target.exists()
-                    copy_file(f, target, tmp, pulse)
+                    import_copy(lib, loc, f, target, tmp, pulse)
                     if not existed:
                         st = sig(target)
                         j.setdefault("createdFiles", {}).setdefault(ident, {})[n] = key(
@@ -476,7 +481,7 @@ async def run(engine, j, pulse):
                         f = v[loc if loc in ("mac", "work") else "mac"]
                         if loc not in ("mac", "work"):
                             need(key(f) == j["createdFiles"][ident][n], "Локальная копия изменилась")
-                    sha = digest(check(f), pulse, "Проверка перед отправкой")
+                    sha = upload_digest(lib, v, loc if loc in ("mac", "work") else "mac", pulse)
                     if client:
                         await engine.tg.upload(client, n, f, r["day"], sha, pulse)
                         j["done"].append(i)

@@ -1,5 +1,12 @@
 # Release notes
 
+## Verify at upload and follow removal in the background · 0.1
+
+- Save the local SHA-256 check when copying, uploading or restoring. Telegram Desktop now includes a checklist for names, sizes, grouping and delivery during the upload. Live API transfers verify received bytes.
+- Choose **Delete** and **Confirm deletion**. The app validates saved receipts and file identity without reading videos again. A changed file or missing proof locks removal.
+- Follow the file count, percentage and final result above the dashboard. Close the browser window and return to the same operation. A stopped service never replays a destructive request.
+- Existing completed transfer journals can supply exact card snapshots. Keep private catalogs on the original Mac.
+
 ## One unit for delivery and verification · 0.1
 
 - Compare delivered and checked files side by side with the same total. Each day shows the mix of videos, photos and LRF sidecars. ZIP volumes count as a single source.

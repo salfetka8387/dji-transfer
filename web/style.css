@@ -1225,3 +1225,26 @@ dialog footer button{white-space:normal;text-align:left}
 }
 .day-status .receipt-row:first-of-type {border-top:1px solid var(--rule); padding-top:9px}
 @container(max-width:175px){.receipt-row {font-size:11px; gap:4px}}
+
+#removal:not(:empty) {flex:none; padding:14px var(--pad) 0}
+.removal {
+  max-width:1580px; margin:0 auto; color:#314259;
+  background:#f4f8ff; border:1px solid #d4e4ff; border-radius:15px;
+  padding:13px 17px; font-variant-numeric:tabular-nums;
+  --fill:#087bea;
+}
+.removal.done {background:#f0fbf5; border-color:#c7efdd; --fill:#078757}
+.removal.error {background:#fff5f2; border-color:#fbdbd3; --fill:#cb3a26}
+.removal .between:first-child {color:var(--fill); margin-bottom:4px}
+.removal .between b {margin-left:auto}
+.removal .between button {padding:3px}
+.removal .between span {font-size:13px; overflow-wrap:anywhere}
+.removal .between span:last-child {flex:none}
+.removal-bar {height:6px; border-radius:5px; background:#17366012; margin-top:8px; overflow:hidden}
+.removal-bar i {display:block; height:100%; background:var(--fill)}
+.removal small {display:block; margin-top:7px; overflow-wrap:anywhere}
+@media(max-width:600px){
+  #removal:not(:empty) {padding:8px 12px 0}
+  .removal {padding:10px 12px}
+  .removal .between span {font-size:12px}
+}

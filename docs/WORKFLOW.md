@@ -32,6 +32,10 @@ Desktop handoff requires a user confirmation in the app. This public build does 
 
 ## Cleanup
 
+During upload choose **Check Saved Messages** in the Desktop handoff. Inspect every name and displayed size, verify the complete group and check the delivery marks. Confirm only when all three match. This records a manual metadata audit. A byte-level Telegram check requires independently downloaded attachments or a connected API transfer. The app records local content hashes as files move.
+
 The app locks removal until every selected recording, including every sidecar and archive volume, has verification evidence. An acknowledgment of delivery alone cannot unlock it. Click a location, choose **Delete**, check the selected copies, then **Confirm deletion**. If another complete copy cannot be established, the same dialog requires the localized confirmation word. Both the preview and the server check the selection. Changed verification evidence invalidates the confirmation.
 
 Review the selected date, file names and locations every time. Files can be removed permanently. A whole recording includes its companion files. A delivered group and a downloaded, hash-matched archive provide different levels of evidence. An application rollback does not recover media.
+
+Once the local service accepts confirmation, the dashboard reports completed copies against the total. An archive counts when all its volumes and known staging links are gone. Closing the window leaves the operation running. The result stays available until dismissed or the service ends. A crash or system shutdown stops work and requires a new review. If file identity changed or an older catalog has no matching snapshot, removal stays locked.

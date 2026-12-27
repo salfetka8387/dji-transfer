@@ -207,6 +207,28 @@ class Library:
         self.warning = ""
         self.connection = 0
         self.ready = False
+        self.ordered_proofs = {}
+
+    def remember(self, loc, path, proof):
+        """Bind a previously measured digest to an exact local file snapshot."""
+        sha, stamp = proof
+        need(sig(path) == stamp, "Файл изменился во время проверки")
+        with self.lock:
+            self.data.setdefault("copyProofs", {})[str(path)] = [loc, stamp, sha]
+            self.commit()
+
+    def known_sha(self, loc, f):
+        with self.lock:
+            stored = self.data.get("copyProofs", {}).get(f["path"]) or self.ordered_proofs.get(f["path"])
+            if stored and stored[:2] == [loc, f["sig"]]:
+                return stored[2]
+
+    def bound(self, versions):
+        tg = versions.get("tg", {})
+        return bool(tg.get("sha")) and all(
+            f["size"] == tg["size"] and self.known_sha(loc, f) == tg["sha"]
+            for loc, f in versions.items() if f.get("path") and not f.get("offline")
+        )
 
     def commit(self):
         save(self.db, self.data)
@@ -427,7 +449,8 @@ class Library:
                         places=list(v),
                         remoteComplete=bool(v.get("tg", {}).get("complete")),
                         deliveryAudit=any(p.get("desktopAuditedAt") for p in v.get("tg",{}).get("parts",[])),
-                        receiptChecked=receipt_checked(v),
+                        receiptChecked=receipt_checked(v) and self.bound(v),
+                        snapshotMismatch=receipt_checked(v) and not self.bound(v),
                         remoteLive=bool(v.get("tg", {}).get("live")),
                         attachments=[part["name"] for part in v.get("tg",{}).get("parts",[])],
                         parts=len(v.get("tg", {}).get("parts", [])),

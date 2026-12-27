@@ -85,8 +85,11 @@ class ApiTest(unittest.TestCase):
         e.plan.return_value = {'token':'preview'}
         self.assertEqual(self.send('/plan',{'ids':['a'],'locations':['mac']})['token'],'preview')
         e.delete.assert_not_called()
+        e.delete.return_value = {"started":True,"id":"sample"}
         self.send('/delete',{'token':'preview','answer':'ok'})
-        e.delete.assert_called_once_with('preview','ok')
+        e.delete.assert_called_once_with('preview','ok',background=True)
+        self.send('/dismiss-removal',{'id':'sample'})
+        e.dismiss_removal.assert_called_once_with('sample')
 
     def test_desktop_routes_only_open_intended_targets(self):
         e = self.engine

@@ -304,6 +304,42 @@ def start():
     threading.Thread(target=monitor.run, daemon=True, name='DJI progress').start()
 
 
+def ordered_proofs(base, jobs):
+    """Recover exact camera snapshots from a previously completed ordered upload."""
+    from storage import remote_groups
+    try:
+        cfg = read(base / 'ordered-progress.json')
+        job = next(j for j in jobs if j['id'] == cfg['job'] and j['state'] == 'done')
+        root = base / 'scratch' / cfg['folder']
+        path = root / cfg['journal']
+        if (root.parent != base / 'scratch' or path.parent != root or path.resolve() != path
+                or Path(cfg['journal']).name != cfg['journal']):
+            return {}
+        journal = read(path)
+        if journal['job'] != job['id'] or journal['status'] != 'done':
+            return {}
+        sent = set(journal['confirmed'])
+        groups = {(day, n): tg for day, n, tg in remote_groups(job['verifiedParts'].values())}
+        entries = {tuple(e) for e in job['entries']}
+        proofs = {}
+        for item in journal['entries']:
+            n, loc, ident = item['n'], item['loc'], item['record']
+            tg = groups.get((item['day'], n))
+            if not tg or not tg['complete'] or not tg['sha'] or not loc.startswith('sd'):
+                continue
+            if (ident, n, loc, item['version']) not in entries:
+                continue
+            if item['size'] != item['stamp'][2] or tg['size'] != item['size']:
+                continue
+            if not all(p['record'] == ident and p['file'] == n and p['name'] in sent
+                       and p.get('partsha') for p in tg['parts']):
+                continue
+            proofs[str(Path(journal['card']) / n)] = [loc, item['stamp'], tg['sha']]
+        return proofs
+    except (OSError, ValueError, TypeError, KeyError, IndexError, StopIteration, AttributeError):
+        return {}
+
+
 def staged_removal(engine, ids):
     """Select only completed, receipt-audited temporary documents and their known aliases."""
     from storage import need
@@ -351,7 +387,7 @@ def staged_removal(engine, ids):
                     if not p.exists():
                         continue
                     stamp = sig(p)
-                    need(stamp[:4] == item['stamp'][:4] and stamp[2] == part['size'],
+                    need(stamp == item['stamp'] and stamp[2] == part['size'],
                          'Временная часть изменилась')
                     aliases.append(dict(path=str(p),sig=stamp))
                 if not aliases:

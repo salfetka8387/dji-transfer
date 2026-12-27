@@ -201,7 +201,7 @@ class Cloud:
             msgs.extend(resp)
         return msgs
 
-    async def remove(self, client, docs):
+    async def remove(self, client, docs, progress=None):
         await self.fetch(client, docs)
         ids = [d["id"] for d in docs]
         for i in range(0, len(ids), 80):
@@ -211,6 +211,8 @@ class Cloud:
             with self.lib.lock:
                 self.lib.data["remote"] = [d for d in self.lib.data["remote"] if d.get("id") not in batch]
                 self.lib.commit()
+            if progress:
+                progress(batch)
 
     async def send(self, client, file, n, day, sha, number, last, path, size, partsha, pulse):
         caption = f"DJI transfer v2 {sha} {size} {number}/{'end' if last else 'more'} {partsha} {day}"
