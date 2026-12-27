@@ -47,3 +47,4 @@ node_modules/
 /local/
 !/assets/library.png
 !/assets/queue.png
+!/assets/library-zh.png

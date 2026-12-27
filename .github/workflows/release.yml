@@ -33,7 +33,7 @@ jobs:
       - name: Offline transfer, restore and update tests
         run: |
           python -B -m unittest discover -v
-          node --check web/app.js
+          for file in web/*.js; do node --check "$file"; done
           python -B scripts/check_release.py
       - name: Record build identity
         run: echo "Build v0.1.$GITHUB_RUN_NUMBER from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

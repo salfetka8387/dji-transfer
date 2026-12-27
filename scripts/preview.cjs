@@ -12,7 +12,32 @@ const assert = require('node:assert/strict')
     await page.goto('http://127.0.0.1:17847/')
     await page.getByRole('heading',{name:'North Coast'}).waitFor({timeout:90000})
     assert.equal(await page.locator('tbody tr').count(),6)
-    assert.match(await page.locator('.folder.chosen').innerText(),/Передано 2 из 6/)
+    const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
+    for (const code of ['ru','zh','en']) {
+      if (code!=='ru') {
+        await Promise.all([page.waitForEvent('load'),page.locator('#language').selectOption(code)])
+      }
+      await page.locator('tbody tr').first().waitFor({timeout:90000})
+      assert.match(await page.locator('.folder.chosen').innerText(),expected[code])
+      const inspect=async(selector)=>{
+        const content=await page.locator(selector).innerText()
+        assert(!content.includes('${t('))
+        if(code!=='ru')assert.deepEqual(content.replaceAll('Русский','').match(/[а-яё]+/gi),null)
+      }
+      await inspect('body')
+      for(const v of ['info','telegram','bulkcopy']) {
+        await page.locator('[data-act="'+v+'"]').first().click()
+        await inspect('dialog')
+        await page.locator('dialog [data-act=close]').first().click()
+        if(await page.locator('[data-act=reset]').count())await page.locator('[data-act=reset]').first().click()
+      }
+      await page.locator('#qicon').click()
+      await inspect('.live-transfer')
+      await page.locator('aside [data-v="North Coast"]').first().click()
+      await page.locator('button.folder').last().click()
+      console.log(code,await page.locator('#language').inputValue(),await page.locator('button.folder').last().innerText())
+      if(code==='zh')await page.screenshot({path:'assets/library-zh.png'})
+    }
     await page.screenshot({path:'assets/library.png'})
     await page.locator('#qicon').click()
     await page.locator('.transfer-footer').waitFor()

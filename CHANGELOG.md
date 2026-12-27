@@ -1,5 +1,11 @@
 # Release notes
 
+## Three interface languages · 0.1
+
+- Switch between Russian, English and Simplified Chinese in the top bar. Your browser remembers the selection.
+- Read the project overview in English or Simplified Chinese with matching demo screenshots.
+- Review the Telegram Premium upload profile before sending. The app caps individual files at 3.9 GB and normally targets 3.8 GB per part.
+
 ## First public series · 0.1
 
 - Browse a trip by shooting day and see where each original and its LRF companion live.

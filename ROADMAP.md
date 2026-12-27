@@ -7,7 +7,7 @@ The most useful improvements protect a recording, reduce manual work or make a s
 | 1 | Portable Desktop receipts | Model queued, sent and checked states without relying on a particular Telegram window | A hidden chat, reordered messages and partial group never produce a false confirmation |
 | 1 | Recovery rehearsal | Add a one-recording restore test to a disposable destination | A missing part or incorrect digest fails visibly and leaves every source untouched |
 | 1 | Two-Mac catalog handoff | Specify a portable, reviewable manifest with names, sizes and digests | Import deduplicates safely and rejects private paths, secrets and stale account references |
-| 2 | English interface | Extract the first set of dashboard and queue strings | Users can switch languages and retain the selected day and queue position |
+| 2 | Language polish | Review English and Simplified Chinese copy and add a locale with tests | Users can switch languages without losing their selected day or queue position |
 | 2 | Camera compatibility | Collect synthetic filename patterns per camera and firmware | Tests cover mixed sidecars, missing time metadata, long clips and duplicate stems |
 | 2 | Storage forecasting | Show the maximum working space per recording before starting a batch | The estimate accounts for originals, temporary volumes, interrupted work and reserve space |
 | 3 | Accessible progress | Make status, stage and location changes legible by keyboard and VoiceOver | Progress remains meaningful with color removed and at larger type sizes |

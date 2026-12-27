@@ -1,6 +1,6 @@
 # Codex guide · DJI Transfer
 
-The dashboard runs on the user's Mac. Work on the checkout, keep live state private and test with generated media. Read the user's current request first. Respond in their language. Write repository docs, issue descriptions and release notes in English. The current UI is Russian.
+The dashboard runs on the user's Mac. Work on the checkout, keep live state private and test with generated media. Read the user's current request first. Respond in their language. Write repository docs, issue descriptions and release notes in English. The UI supports Russian, English and Simplified Chinese. Add UI labels to the translation catalog in web/app.js and check all three languages in the synthetic demo. Keep README.md and README.zh-CN.md consistent.
 
 ## First session on another Mac
 

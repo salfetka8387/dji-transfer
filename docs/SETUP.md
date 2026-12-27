@@ -16,7 +16,7 @@ python3 manage.py install
 open "$HOME/Applications/DJI Transfer.app"
 ```
 
-4. Verify the local service with `curl --fail http://127.0.0.1:17846/health`. Open the dashboard and confirm that the version button matches the installed release. An empty library is expected on a new machine.
+4. Verify the local service with `curl --fail http://127.0.0.1:17846/health`. Open the dashboard and confirm that the version button matches the installed release. An empty library is expected on a new machine. Select English, 简体中文 or Русский in the top bar. This choice is local to your browser.
 5. Grant access only to folders or removable volumes you intend to use when macOS asks. The app detects connected external volumes with a DCIM folder and relevant camera files.
 6. Try one expendable file with a matching LRF before scheduling a full shoot. [Walk through the transfer](WORKFLOW.md).
 
@@ -30,7 +30,7 @@ The local launcher is built from source. It is a per-user app without a notarize
 
 Use the same repository on both computers. Open the checkout in Codex and begin each change from a fresh branch. Keep the private state directory out of Git, file-sync conflicts and shared folders. Never run two machines against the same physical card at once.
 
-**Telegram Desktop** is the default handoff. Sign in on each Mac separately. It does not automatically recreate a remote index from an existing Desktop account. A new Mac cannot infer the contents of all past Desktop groups from Git. You can download documents in Saved Messages and use an existing indexed restore, or reconnect the optional API for a fresh index. Before a new bulk upload, check for already archived names to avoid duplicate sends.
+**Telegram Desktop** is the default handoff, designed for Telegram Premium with an app cap of 3.9 GB per file and a target of 3.8 GB per volume. Sign in on each Mac separately. It does not automatically recreate a remote index from an existing Desktop account. A new Mac cannot infer the contents of all past Desktop groups from Git. You can download documents in Saved Messages and use an existing indexed restore, or reconnect the optional API for a fresh index. Before a new bulk upload, check for already archived names to avoid duplicate sends.
 
 **Optional Telegram API** is a separate mode. If you choose it, configure your own API ID, API hash and sign-in inside the local app. Sync lists DJI documents in Saved Messages and can take time on a large history. Keep the sign-in code and two-step password out of chat. Never transfer the account file between machines.
 
