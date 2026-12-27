@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 232" width="1180" height="232" role="img" aria-label="A recording, its LRF sidecar and ZIP parts pass from the camera through the Mac to Saved Messages. Verify each part before cleanup.">
+<rect width="1180" height="232" rx="24" fill="#0b203a"/>
+<g font-family="Arial, sans-serif">
+ <g fill="#8edcff" font-size="15" letter-spacing="2" font-weight="700"><text x="40" y="48">01  /  CAMERA</text><text x="430" y="48">02  /  MAC</text><text x="822" y="48">03  /  SAVED MESSAGES</text></g>
+ <g fill="#fff" font-size="24" font-weight="700"><text x="40" y="91">One recording</text><text x="430" y="91">Split without re-encoding</text><text x="822" y="91">Check the whole group</text></g>
+ <g fill="#214261"><rect x="40" y="114" width="188" height="41" rx="7"/><rect x="235" y="114" width="82" height="41" rx="7"/><rect x="430" y="114" width="91" height="41" rx="7"/><rect x="527" y="114" width="91" height="41" rx="7"/><rect x="624" y="114" width="74" height="41" rx="7"/></g>
+ <g fill="#d6e9ff" font-size="16" font-family="monospace"><text x="54" y="140">7.1 GB · OSV</text><text x="258" y="140">LRF</text><text x="442" y="140">3.8 GB</text><text x="539" y="140">3.3 GB</text><text x="647" y="140">LRF</text></g>
+ <g fill="none" stroke="#6ecff4" stroke-linecap="round" stroke-width="3"><path d="M345 134h49l-11-11m11 11-11 11M735 134h49l-11-11m11 11-11 11"/></g>
+ <rect x="822" y="114" width="280" height="41" rx="8" fill="#15514e"/>
+ <path d="m842 133 7 7 14-15" stroke="#7ef1c2" stroke-width="3" fill="none" stroke-linecap="round"/>
+ <text x="877" y="141" fill="#abf8d6" font-weight="700" font-size="17">3 of 3 files confirmed</text>
+ <g fill="#aec8df" font-size="17"><text x="40" y="191">Keep the original on the card.</text><text x="430" y="191">Example sizes, rounded for display.</text><text x="822" y="191">Cleanup is a separate decision.</text></g>
+</g></svg>

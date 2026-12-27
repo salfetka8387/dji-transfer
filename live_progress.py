@@ -1,0 +1,285 @@
+"""Read-only telemetry for ordered Telegram Desktop transfers.
+
+The receipt ledger is authoritative. Open file offsets are estimates only.
+No disk probes or process queries run in the HTTP request handler.
+"""
+import json
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+from collections import deque
+from storage import BASE, save
+
+
+def read(p):
+    return json.loads(p.read_text())
+
+
+def offsets(pid=None):
+    which = ['-p', str(int(pid))] if pid else ['-c', 'Telegram']
+    proc = subprocess.run(['/usr/sbin/lsof', '-anP', *which, '-o', '-Fofn'],
+                          capture_output=True, text=True, timeout=8)
+    out = {}
+    pos = None
+    for line in proc.stdout.splitlines():
+        if line.startswith('f'):
+            pos = None
+        if line.startswith(('o0t', 'o0x')):
+            pos = int(line[3:]) if line.startswith('o0t') else int(line[1:], 16)
+        if line.startswith('n/') and pos is not None:
+            out[line[1:]] = max(pos, out.get(line[1:], 0))
+    return out
+
+
+class Rate:
+    def __init__(self):
+        self.history = deque()
+        self.moved = None
+
+    def update(self, now, value):
+        h = self.history
+        if h and (now - h[-1][0] > 75 or value < h[-1][1]):
+            h.clear()
+            self.moved = None
+        if h and h[-1][1] < value:
+            self.moved = now
+        h.append((now, value))
+        while len(h) > 2 and now - h[0][0] > 600:
+            h.popleft()
+        dt = now - h[0][0]
+        if not self.moved or now - self.moved >= 60 or dt < 10:
+            return 0, 0
+        recent = next((p for p in h if now - p[0] <= 45), h[0])
+        return (int((value - recent[1]) / max(1, now - recent[0])),
+                int((value - h[0][1]) / max(1, dt)) if dt >= 45 else 0)
+
+
+def original(n):
+    return n.split('.zip.')[0]
+
+
+class Tracker:
+    def __init__(self, root, cfg):
+        self.root = root
+        self.cfg = cfg
+        self.last = dict(mac=0, telegram=0)
+        self.read_bytes = {}
+        self.rates = {k: Rate() for k in self.last}
+
+    def snapshot(self, session, source, outgoing, now):
+        cfg, root = self.cfg, self.root
+        if session['job'] != cfg['job']:
+            raise ValueError('Journal changed')
+        allfiles = {v['n']: v for v in session['entries']}
+        selected = set(cfg['names'])
+        sizes = {n: allfiles[n]['size'] for n in sorted(selected)}
+        total = sum(sizes.values())
+        received = set(session['confirmed'])
+        batches = []
+        byfile = {n: [] for n in sizes}
+        manifest = {}
+        aliases = {}
+        for b in session['batches']:
+            if not any(original(n) in selected for n in b['names']):
+                continue
+            label = b['group']
+            if not re.fullmatch(r'send[0-9]+', label):
+                raise ValueError('Invalid group')
+            records = read(root / (label+'.json'))
+            if [r['name'] for r in records] != b['names']:
+                raise ValueError('Staging mismatch')
+            for r in records:
+                n = r['name']
+                if n in manifest or Path(n).name != n:
+                    raise ValueError('Duplicate document')
+                manifest[n] = (str(root / label / n), r['stamp'][2])
+                if r.get('group') and Path(r['group']).name == r['group']:
+                    aliases[n] = str(root / r['group'] / n)
+                byfile[original(n)].append(n)
+            batches.append(b)
+        # Use original byte counts, excluding ZIP headers, for all three meters.
+        weights = {}
+        complete = set()
+        for f, docs in byfile.items():
+            left = sizes[f]
+            for n in docs:
+                weights[n] = min(left, manifest[n][1])
+                left -= weights[n]
+            if left == 0 and len(docs) == cfg['parts'][f]:
+                complete.add(f)
+        confirmed = sum(w for n, w in weights.items() if n in received)
+        queued = sum(weights.values())
+        done = {f for f in complete if set(byfile[f]) <= received}
+        ids = {allfiles[n]['record'] for n in selected}
+        done_count = len(ids - {allfiles[n]['record'] for n in selected - done})
+        prepared = set(cfg['initial'])
+        for f in selected - prepared:
+            prefix = cfg['stage'][f]
+            if (root / (prefix+'.json')).is_file():
+                prepared.add(f)
+        mac_done = sum(sizes[n] for n in prepared)
+        reading = next((n for n in sizes if n not in prepared and str(Path(session['card'])/n) in source), '')
+        copied = mac_done
+        if reading:
+            order = cfg['order']
+            copied = sum(sizes[n] for n in prepared | set(order[:order.index(reading)]))
+            copied += min(sizes[reading], source[str(Path(session['card'])/reading)])
+        pending = [n for n in manifest if n not in received]
+        positions = []
+        for i, n in enumerate(pending):
+            path, size = manifest[n]
+            if path in outgoing:
+                positions.append((i, n, outgoing[path]))
+            elif aliases.get(n) in outgoing:
+                # macOS may report either of the two hard links in the spool.
+                try:
+                    if Path(path).samefile(aliases[n]):
+                        positions.append((i, n, outgoing[aliases[n]]))
+                except OSError:
+                    continue
+        # This queue is sequential. Moving past a document estimates that its
+        # bytes were sent. Only the receipt ledger can certify a delivery.
+        current, part_pos, part_size = '', 0, 0
+        passed = self.read_bytes
+        if positions:
+            for n in pending[:positions[0][0]]:
+                passed[n] = weights[n]
+            for _, n, offset in positions:
+                # Charge the end of a split archive only when the last actual
+                # byte has been read, even when its ZIP header adds a few bytes.
+                actual = manifest[n][1]
+                at = weights[n] * min(actual, max(0, offset)) // max(1, actual)
+                passed[n] = max(passed.get(n, 0), at)
+            _, current, part_pos = positions[-1]
+            part_size = manifest[current][1]
+        for n in manifest:
+            if n in received:
+                passed[n] = weights[n]
+            passed[n] = min(weights[n], max(0, passed.get(n, 0)))
+        transferred = sum(passed[n] for n in manifest)
+        # Missing handles can be normal between parts. Never apply another
+        # recording's progress to the current one or treat an offset as proof.
+        read_docs = {n for n in manifest if passed[n] == weights[n]}
+        active = session['status'] == 'active'
+        result = dict(job=cfg['job'], total=total, queued=queued, confirmed=confirmed,
+                      count=len(ids), delivered=done_count, prepared=mac_done,
+                      files=len(selected), verified=len(prepared), documents=sum(cfg['parts'].values()),
+                      received=len(manifest)-len(pending), pending=len(pending),
+                      remaining=sum(cfg['parts'].values())-len(manifest),
+                      timestamp=int(now), active=active, finished=done_count == len(ids),
+                      reading=reading, sending=current, partPos=min(part_pos, part_size),
+                      partSize=part_size, days=sorted({allfiles[n]['day'] for n in selected}))
+        for key, value, ceiling in [('mac', copied, total), ('telegram', transferred, queued)]:
+            value = min(ceiling, max(value, self.last[key] if key=='mac' else 0))
+            self.last[key] = value
+            speed, avg = self.rates[key].update(now, value)
+            result[key] = dict(at=value, left=total-value, speed=speed if active and value < total else 0,
+                               eta=round((total-value)/avg) if active and avg and value < total else None)
+        # Expose the per-record status without changing the library's verified locations.
+        records = {}
+        for ident in ids:
+            members = [f for f in sizes if allfiles[f]['record'] == ident]
+            docs = [n for f in members for n in byfile[f]]
+            ready = all(f in prepared for f in members)
+            delivered = all(f in done for f in members)
+            sent = delivered or (all(f in complete for f in members) and set(docs) <= read_docs)
+            state = ('received' if delivered else 'checking' if sent else 'sending' if current in docs and not result['finished']
+                     else 'queued' if docs else 'staged' if ready else 'copying' if reading in members else 'planned')
+            records[ident] = dict(state=state, sent=sent, docs=len(docs),
+                                  at=sum(passed[n] for n in docs), size=sum(sizes[f] for f in members),
+                                  confirmed=sum(n in received for n in docs))
+        result['records'] = records
+        result['sent'] = sum(r['sent'] for r in records.values())
+        result['waitingCheck'] = len(read_docs - received)
+        result['pendingSend'] = len(manifest) - len(read_docs)
+        result['toSend'] = len(ids) - result['sent']
+        assert sum(r['at'] for r in records.values()) == result['telegram']['at']
+        # Show only this run, ordered by day of capture (not Telegram message date).
+        days = []
+        for day in result['days']:
+            subset = {n for n in selected if allfiles[n]['day'] == day}
+            recs = {allfiles[n]['record'] for n in subset}
+            daily = dict(day=day, count=len(recs), size=sum(sizes[n] for n in subset),
+                         sent=sum(records[i]['sent'] for i in recs),
+                         at=sum(records[i]['at'] for i in recs),
+                         delivered=sum(records[i]['state']=='received' for i in recs),
+                         prepared=len(recs - {allfiles[n]['record'] for n in subset-prepared}),
+                         submitted=len(recs - {allfiles[n]['record'] for n in subset-complete}),
+                         confirmed=sum(w for n,w in weights.items() if n in received and original(n) in subset))
+            daily['left'] = daily['size'] - daily['at']
+            days.append(daily)
+        result['daily'] = days
+        result['partCount'] = cfg['parts'].get(original(current), 0)
+        result['ended'] = session.get('finished') if result['finished'] else None
+        result['readerDone'] = len(prepared)==len(selected)
+        result['summaryVerified'] = (root/'final-proof.json').exists() and result['finished']
+        return result
+
+
+class Monitor:
+    def __init__(self, base):
+        self.base = base
+        self.data = None
+        self.tracker = None
+
+    def poll(self):
+        cfg = read(self.base / 'ordered-progress.json')
+        root = (self.base / 'scratch' / cfg['folder']).resolve()
+        if root.parent != (self.base / 'scratch').resolve():
+            raise ValueError('Outside scratch')
+        if not self.tracker or cfg != self.tracker.cfg:
+            self.tracker = Tracker(root, cfg)
+            self.saved_at = 0
+            try:
+                cache = read(root / 'offsets-progress.json')
+                if cache['job'] == cfg['job'] and cache['names'] == cfg['names']:
+                    self.tracker.read_bytes = cache.get('byDocument', {})
+                    for k, rate in self.tracker.rates.items():
+                        pts = cache['history'][k]
+                        if pts and time.time() - pts[-1][0] <= 75:
+                            rate.history.extend(pts)
+                            self.tracker.last[k] = pts[-1][1]
+                            rate.moved = cache['moved'][k]
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+        s = read(root / cfg['journal'])
+        active = s['status'] == 'active'
+        def measure(*args):
+            try:
+                return offsets(*args) if active else {}
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                return {}
+        self.data = self.tracker.snapshot(s, measure(cfg['reader']), measure(), time.time())
+        if active and time.time() - self.saved_at >= 20:
+            self.saved_at = time.time()
+            save(root / 'offsets-progress.json', dict(job=cfg['job'], names=cfg['names'],
+                 byDocument=self.tracker.read_bytes, history={k: list(r.history) for k, r in self.tracker.rates.items()},
+                 moved={k: r.moved for k, r in self.tracker.rates.items()}))
+
+    def run(self):
+        while True:
+            try:
+                self.poll()
+            except FileNotFoundError:
+                if not (self.base / 'ordered-progress.json').exists():
+                    self.data = None
+            except (OSError, ValueError, TypeError, KeyError, IndexError):
+                pass  # A missing or stale snapshot is explicitly marked in the UI.
+            time.sleep(3 if self.data and self.data['active'] else 10)
+
+    def attach(self, jobs):
+        data = self.data
+        if data:
+            for j in jobs:
+                if j['id'] == data['job'] and ((j.get('wait') or {}).get('stage') == 'ordered'
+                                                or j['state'] == 'done' and data['finished']):
+                    j['live'] = dict(data, stale=time.time()-data['timestamp']>30)
+
+
+monitor = Monitor(BASE)
+
+
+def start():
+    threading.Thread(target=monitor.run, daemon=True, name='DJI progress').start()

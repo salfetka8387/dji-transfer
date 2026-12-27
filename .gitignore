@@ -45,3 +45,5 @@ node_modules/
 /build/
 /releases/
 /local/
+!/assets/library.png
+!/assets/queue.png

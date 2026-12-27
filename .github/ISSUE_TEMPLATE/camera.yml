@@ -1,0 +1,25 @@
+name: Camera compatibility
+description: Share a safe, synthetic camera profile to help expand test coverage
+title: "[Camera] "
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Camera model and firmware
+      description: Leave out serial numbers and device IDs.
+    validations:
+      required: true
+  - type: textarea
+    id: names
+    attributes:
+      label: Synthetic filename examples and approximate sizes
+      description: Preserve the extension and general shape. Change dates and counters.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: group
+    attributes:
+      label: Which files should travel together?
+    validations:
+      required: true

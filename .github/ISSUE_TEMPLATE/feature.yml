@@ -1,0 +1,29 @@
+name: Suggest an improvement
+description: Propose a change to a field workflow or a developer tool
+title: "[Idea] "
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to accomplish?
+      placeholder: "After a day of filming, I need to…"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Describe the smallest useful change
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How should we verify it?
+      description: Include a success case, a failure case and any actions that should require explicit consent.
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: What could you help with?
+      options: [Field testing, Code, Design or accessibility, Documentation, Translation, Feedback only]

@@ -1,0 +1,41 @@
+name: Report a bug
+description: A reproducible problem with a recording, transfer, restore or installation
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: Use made-up filenames and a disposable example. Report anything involving credentials or unintended deletion privately.
+  - type: input
+    id: version
+    attributes:
+      label: App release and macOS version
+      placeholder: v0.1.x, macOS version, Apple silicon or Intel
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area?
+      options: [Library, Camera, Desktop handoff, Telegram API, Restore, Queue, Install or update]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest safe sequence and approximate file sizes.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect and what happened?
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed personal filenames, paths, logs, credentials and account details.
+          required: true

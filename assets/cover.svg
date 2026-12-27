@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="560" viewBox="0 0 1280 560" role="img" aria-labelledby="title detail">
+<title id="title">DJI Transfer for macOS</title>
+<desc id="detail">A sunset over a mountain lake. A dotted line connects a memory card, a Mac and a paper plane.</desc>
+<defs>
+ <linearGradient id="sky" x1="0" y1="0" x2=".88" y2="1"><stop stop-color="#06162f"/><stop offset=".48" stop-color="#0a4073"/><stop offset=".73" stop-color="#407da7"/><stop offset="1" stop-color="#f1a380"/></linearGradient>
+ <radialGradient id="halo"><stop stop-color="#ffc888"/><stop offset=".55" stop-color="#fd9372" stop-opacity=".55"/><stop offset="1" stop-color="#f3a2a3" stop-opacity="0"/></radialGradient>
+ <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#96d0df"/><stop offset=".42" stop-color="#348caa"/><stop offset="1" stop-color="#0a3760"/></linearGradient>
+ <linearGradient id="veil"><stop stop-color="#07192f"/><stop offset=".45" stop-color="#081b37" stop-opacity=".88"/><stop offset=".8" stop-color="#081b37" stop-opacity="0"/></linearGradient>
+ <clipPath id="frame"><rect width="1280" height="560" rx="32"/></clipPath>
+ <g id="tree" fill="#061c34"><path d="M0 2l-13 32h6l-13 27h9l-15 28h23v12h6V89h23L11 61h9L7 34h6Z"/></g>
+ <g id="star" stroke="#b9e8ff" stroke-width="1.3" opacity=".8"><path d="M-5 0H5M0-5V5"/></g>
+</defs>
+<g clip-path="url(#frame)">
+<path fill="url(#sky)" d="M0 0h1280v560H0z"/>
+<circle cx="987" cy="268" r="318" fill="url(#halo)"/>
+<circle cx="982" cy="244" r="82" fill="#ffdc9b"/>
+<path fill="#ffecc9" d="M900 243a82 82 0 0 1 164 0Z"/>
+<g fill="#c3e6fa"><circle cx="707" cy="92" r="1.6"/><circle cx="1109" cy="75" r="2.1"/><circle cx="832" cy="34" r="1.5"/><circle cx="664" cy="198" r="1.5"/><circle cx="1234" cy="118" r="2"/></g>
+<use href="#star" x="763" y="62"/><use href="#star" x="1156" y="133"/><use href="#star" x="958" y="96"/>
+<path d="M395 380L628 133l67 38 42-6 80 91 61-22 33 23 45 20 55-5 69-58 47 9 104-89 49 82v205H395Z" fill="#567795"/>
+<path d="M527 240l101-107 67 38 42-6 41 46-65-20-8 16-54-43-13 37-16-24-41 48 19-47Z" fill="#b8d9e9"/>
+<path d="M1119 230l112-96 49 82-40-33 2 17-21-32-9 17-23 6 6 8Z" fill="#e5d2c2"/>
+<path d="M414 322l134-40 32-22 40 3 73-31 50-31 46 13 45 54 66 22 58 37 95-38 59-41 38-13 75-86 66 26v253H414Z" fill="#275679"/>
+<path d="M543 425V284l111-8 64-15 54 8 77 54 67 18 62 2 80-18 70-29 36-39 36-11 80-68v247Z" fill="#143c5b"/>
+<path fill="url(#water)" d="M0 351h1280v209H0z"/>
+<path d="M893 353h190l-108 5 59 5-86 4 117 6-123 5 79 4-70 6 62 9-53 7 23 10-25 1-47-13 36-9-65-11 47-12-52-7Z" fill="#fedb9f" opacity=".78"/>
+<path d="M0 200l393-36 119 67 109 58 110 10 86 46 79 17-148 13-81 51-223 39L0 436Z" fill="#0a2844"/>
+<path d="M1280 281l-89 26-51 37-66 24-60 6 133 6 133-11Z" fill="#0b2945"/>
+<path d="M1280 330l-66 48-42 16-53 36-100 26-73 41-182 63h516Z" fill="#061c34"/>
+<use href="#tree" transform="translate(1246 212) scale(1.83)"/><use href="#tree" transform="translate(1208 309) scale(.94)"/><use href="#tree" transform="translate(1161 286) scale(1.44)"/><use href="#tree" transform="translate(1132 351) scale(.87)"/><use href="#tree" transform="translate(1092 385) scale(.7)"/>
+<path d="M0 297l481 27 204 79 52 30 114 39 37 39 109 49H0Z" fill="#061c34"/>
+<path d="M0 0h1280v560H0z" fill="url(#veil)"/>
+<g font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif">
+ <g transform="translate(69 73)"><rect width="64" height="64" rx="17" fill="#168aff"/><path d="M10 25l22-11 22 11-22 11Zm0 9 22 11 22-11m-44 9 22 11 22-11" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+ <text x="157" y="113" fill="#94e1f8" font-weight="700" font-size="17" letter-spacing="3.2">FIELD LIBRARY  /  macOS</text>
+ <text x="63" y="248" font-size="96" font-weight="700" fill="#fff" letter-spacing="-5">DJI Transfer</text>
+ <text x="71" y="309" font-size="32" fill="#d9ecff" letter-spacing="-.7">Every shoot, sorted by day.</text>
+ <text x="71" y="352" font-size="32" fill="#d9ecff" letter-spacing="-.7">Every copy, accounted for.</text>
+ <g fill="none" stroke="#94e1f8" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+  <path d="M78 470v-22l13-13h19v35ZM90 448v-6m6 6v-6m6 6v-6"/>
+  <path d="M286 462v-25h37v25Zm-5 5h47"/>
+  <path d="m460 452 42-17-8 36-14-11-7 6v-10l20-14-24 12Z"/>
+  <path stroke-dasharray="3 9" opacity=".65" d="M183 452h80M392 452h50"/>
+ </g>
+ <g fill="white" font-size="19" font-weight="600"><text x="123" y="459">Card</text><text x="339" y="459">Mac</text><text x="516" y="459">Saved Messages</text></g>
+</g>
+</g></svg>

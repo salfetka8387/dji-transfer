@@ -1,0 +1,49 @@
+# Architecture and data boundaries
+
+DJI Transfer is a single-user Mac application. Its front end is served by a small Python HTTP service bound to the IPv4 loopback address. The browser can be closed while the worker continues. Putting the Mac to sleep or disconnecting a source can interrupt progress.
+
+```mermaid
+flowchart LR
+  SD[Camera DCIM] --> I[Library index]
+  MAC[Movies / DJI] --> I
+  I --> UI[Local web dashboard]
+  UI --> Q[Durable job queue]
+  Q --> M[Mac staging]
+  M --> D[Telegram Desktop handoff]
+  M --> A[Optional Telegram API]
+  D --> S[Saved Messages]
+  A --> S
+  S --> R[Restore and integrity checks]
+  R --> MAC
+```
+
+## Source map
+
+| Component | Responsibility |
+| --- | --- |
+| `dji_transfer.py`, `start.py` | Launcher, service discovery and single-instance startup |
+| `storage.py` | Volume discovery, file identity, trip allocation, sidecar grouping and remote completeness |
+| `server.py`, `web/` | Local HTTP boundary, status, dialogs and queue views |
+| `transfers.py` | Job lifecycle, verified copying, restoration and explicit deletion plans |
+| `pipeline.py` | Source choice, room checks, split volumes and handoff packets |
+| `desktop.py` | Telegram Desktop handoff, inbox checks and multipart reader |
+| `cloud.py` | Optional API, Saved Messages documents and streaming ZIP writer |
+| `live_progress.py` | Read-only observer for configured ordered Desktop transfers |
+| `manage.py` | Tagged build installation, local version pointers and recovery |
+| `demo.py` | Synthetic, read-only HTTP fixture for UI development |
+
+## Model
+
+A trip is a collection of shooting days. The index uses the day and filename stem to group a camera original with matching sidecars. It tracks location-specific versions. Conflicting names require review. A disconnected device may be remembered as offline. Files are checked again before destructive actions.
+
+Each queue job tracks its entries and progress in the private state directory. Temporary files remain local. The API path can fetch a Telegram document by its identifier. The Desktop path hands off files and needs user confirmation. Only use an account belonging to the operator.
+
+## Progress
+
+A regular job exposes its stage and work units. An optional ordered batch supplies an additional local journal, source manifest and process offsets. The observer keeps separate logical byte weights for original files and archive parts so ZIP overhead cannot inflate the total. It retains recent samples across brief gaps and displays a stale state when measurements stop. Day totals come from the records assigned to that capture date.
+
+The Desktop observer is deliberately separated from deletion decisions. It cannot prove remote integrity. The private scripts used to drive a particular Telegram window are excluded. A portable, account-independent receipt adapter is an open project task.
+
+## Safe changes
+
+Preserve the refusal to follow symlinks for media, revalidate metadata before committing a copy and keep the existing version usable on errors. Add generated fixtures for interrupted writes and partially delivered groups. Any new schema must remain readable by the previous release or include a tested backward migration.

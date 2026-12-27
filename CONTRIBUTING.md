@@ -1,0 +1,41 @@
+# Contribute to DJI Transfer
+
+A small reproducible case is the best place to start. We especially welcome field reports from camera owners, accessibility feedback, translators and people who build dependable storage tools.
+
+## Pick a first task
+
+Browse the [roadmap](ROADMAP.md) and [open issues](https://github.com/salfetka8387/dji-transfer/issues). Comment with your plan and how you will verify it. If your idea affects cleanup, credentials, the archive format or multiple Macs, describe the failure cases before implementation.
+
+## Build and test
+
+Use a fork or an authorized feature branch. Start from a current main revision. The commands below assume a fresh checkout.
+
+```sh
+git switch -c feature/my-change
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -B -m unittest discover -v
+.venv/bin/python -B scripts/check_release.py
+node --check web/app.js
+.venv/bin/python demo.py
+```
+
+The demo uses port 17847. Press Control-C to stop it. If Chrome and the optional Playwright package are installed, run `node scripts/preview.cjs` in a second terminal while the demo is open. The preview script accepts only the fixture port. Review any regenerated artwork before committing.
+
+For multipart changes, consider `.venv/bin/python tests/zip64_check.py`. It writes a synthetic file larger than 4 GiB plus an archive and restore output. The script checks free space first. Use a machine with at least 20 GB available. Routine tests work with much smaller fixtures.
+
+## Submit a focused PR
+
+1. Add a test that covers the behavior and explain what can go wrong.
+2. Keep local data and accounts outside your diff. Review `git diff --cached --stat` and the actual staged changes.
+3. Include synthetic screenshots for UI changes and an English changelog entry for user-visible work.
+4. Open a pull request. Explain installation, verification and reversal. Wait for the macOS jobs.
+5. After a merge, verify the release target and test upgrade and rollback on a disposable installation.
+
+## How the owner can help
+
+Prioritize issues, provide anonymized filename patterns and approximate sizes, confirm which camera models you can test, and review English/Russian terminology. A short description of the expected outcome helps more than a full transfer log.
+
+## Community expectations
+
+Be specific, kind and respectful of the people whose footage might appear in a report. Keep reviews about the change. Respect privacy requests immediately. See [security guidance](SECURITY.md). The repository is public for review and collaboration. No open-source license has been selected. Please discuss redistribution and licensing with the owner before contributing substantial third-party material.

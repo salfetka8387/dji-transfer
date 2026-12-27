@@ -1,0 +1,35 @@
+# Reading a transfer
+
+## What the dashboard measures
+
+A recording groups files by shooting day and stem. An OSV file and its LRF sidecar make one recording. ZIP volumes are delivery documents. They never become separate recordings in the day count.
+
+| Label in the app | Meaning | What to do |
+| --- | --- | --- |
+| Карта → Mac | Read or preparation progress | Keep the card connected while it is being read. |
+| Mac → Telegram | Estimated outgoing bytes in an ordered queue | Keep the Mac awake, online and connected to power. |
+| Передано | All expected documents for a recording have passed the read stage | Wait for delivery evidence. |
+| Сверено | All expected attachments have a receipt in the transfer journal | Inspect the group before cleanup. |
+| Список Telegram | A cached inventory entry | Refresh or verify the group. |
+| На сверке | Bytes read, receipt pending | Do not delete anything based on this state. |
+| Уточняем время | The rate is missing, unstable or stale | Wait for recent progress. |
+
+The day percentage uses **bytes**. The counters use **complete recordings**. For example, one large 40 GB recording can account for half the bytes in an 80 GB day with ten recordings. The app estimates time by the slower remaining stage because copying and sending can overlap. The ETA excludes the final manual review.
+
+## Desktop handoff
+
+Open the recording or choose a batch. The app prepares files locally and passes them to Telegram Desktop. Verify the recipient is Saved Messages and choose document mode. Keep **Group items** enabled. Very large recordings can span multiple groups. A 3.8 GB volume target assumes the receiving account accepts those file sizes. The last volume can be smaller.
+
+Desktop handoff requires a user confirmation in the app. This public build does not contain an account-specific tagging script or a controller for private Telegram windows. A regular Desktop job shows handoff steps. The detailed two-stage meter needs an ordered progress journal. Never mark a pending upload complete to dismiss a prompt.
+
+## Restore rehearsal
+
+1. Use a disposable clip. Keep the source elsewhere and record `shasum -a 256 "/path/to/source"`.
+2. Transfer it with its LRF. Check the group, exact displayed names, sizes and all parts. Note that displayed sizes can be rounded.
+3. With a separately archived copy available, restore the recording to a clean location. For Desktop download every volume into the configured inbox.
+4. Compare the restored file's SHA-256 with the source. Open the clip in your editor. Check the sidecar separately.
+5. If any part is missing or the digests differ, keep the source, stop cleanup and collect a redacted report.
+
+## Cleanup
+
+Review the selected date, file names and locations every time. Files can be removed permanently. A whole recording includes its companion files. A delivered group and a downloaded, hash-matched archive provide different levels of evidence. An application rollback does not recover media.
