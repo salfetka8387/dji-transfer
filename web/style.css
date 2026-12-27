@@ -693,16 +693,48 @@ td .filename {
   z-index: 5;
 }
 dialog {
-  width: 480px;
+  width: 536px;
   max-width: 94vw;
   max-height: 90dvh;
   border-radius: 21px;
   border: 1px solid #fff;
   background: white;
-  padding: 24px;
+  padding: 0;
+  overflow: hidden;
   box-shadow: 0 20px 80px #15294740;
   color: inherit;
 }
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.modal-head {
+  padding: 17px 20px 12px;
+  border-bottom: 1px solid var(--rule);
+  gap: 12px;
+  flex: none;
+}
+.modal-head h2 {margin: 0; min-width: 0}
+.modal-head button {flex: none}
+.modal-body {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 5px 20px 16px;
+  overflow-wrap: anywhere;
+}
+.modal-body:focus-visible {outline: 2px solid #72b0ff; outline-offset: -2px}
+.modal-body::-webkit-scrollbar {width: 11px}
+.modal-body::-webkit-scrollbar-thumb {border: 3px solid white; background: #9baabd; border-radius: 8px}
+.modal-body .flow {max-height: none; overflow: visible}
+.modal-body .file:last-child {border-bottom: none}
+.modal-body .file small {color: #647185}
+dialog .locked-note {padding: 10px 12px; border-radius: 10px; background: #fff5de; color: #78510e}
+button.locked:disabled {opacity: 1; color: #697483; background: #eef1f4; cursor: not-allowed}
+dialog .scope {color: #273649; font-weight: 600}
+dialog .inventory {font-weight: 500}
 dialog::backdrop {
   background: #10192942;
   backdrop-filter: blur(4px);
@@ -720,7 +752,13 @@ dialog footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 22px;
+  margin: 0;
+  flex: none;
+  border-top: 1px solid var(--rule);
+  padding: 13px 20px;
+  max-height: 35dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 dialog input:not([type='checkbox']),
 select {
@@ -750,7 +788,16 @@ dialog label.check {
 dialog .error {
   color: #c53926;
   font-size: 13px;
-  margin-top: 10px;
+  overflow-wrap: anywhere;
+  max-height: 18dvh;
+  overflow-y: auto;
+}
+dialog .error:not(:empty) {padding: 8px 20px}
+@media (max-width: 520px), (max-height: 580px) {
+  .modal-head, dialog footer {padding: 10px 13px}
+  .modal-body {padding: 3px 13px 12px}
+  dialog footer button {font-size: 13px}
+  .modal-head h2 {font-size: 16px}
 }
 dialog .line {
   flex-wrap: wrap;
@@ -1145,3 +1192,36 @@ dialog footer button{white-space:normal;text-align:left}
  .locations{gap:0;padding:4px 6px}
  button.location-count{padding:3px 2px}
 }
+
+/* Both rows count original files. Only the transfer bar represents bytes. */
+.day-files {gap: 8px; align-items: flex-end}
+.day-files span:first-child {overflow-wrap: anywhere}
+.day-files span:last-child {white-space: nowrap}
+.folder .day-status {padding-top: 8px}
+.day-status .day-details {margin-bottom: 6px}
+.receipt-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 15px 1fr auto;
+  gap: 7px;
+  padding: 3px 1px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #53647b;
+}
+.receipt-row b {font-weight: 650; letter-spacing: -.2px; color: #273649}
+.receipt-row small {font-size: inherit; font-weight: 450; color: #66768c}
+.receipt-row i {display: grid; place-items: center; border: 1.5px solid #c8d2e0; width: 15px; height: 15px; border-radius: 50%}
+.receipt-row i svg {width: 12px; height: 12px; stroke-width: 3; color: white}
+.receipt-row.done {color: #23374c}
+.receipt-row.done i {border: 0; background: #078757}
+.receipt-row.done.audit b,.receipt-row.done.audit small {color: #08784e}
+.receipt-row.delivery.done i {background:#147ce5}
+.receipt-row.delivery.done svg {width:11px; height:11px; stroke-width:2.1}
+.receipt-row.partial i {
+  border:0;
+  background:conic-gradient(#147ce5 var(--progress),#d5e0ec 0);
+  mask:radial-gradient(circle,transparent 4.5px,#000 5px);
+}
+.day-status .receipt-row:first-of-type {border-top:1px solid var(--rule); padding-top:9px}
+@container(max-width:175px){.receipt-row {font-size:11px; gap:4px}}

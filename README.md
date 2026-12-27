@@ -59,6 +59,8 @@ Choose **Download day** below the Telegram count. Check the day, number of avail
 - **Connected API** · After indexing Saved Messages, the queue can fetch the documents directly. It keeps sidecars and checks stored digests when available.
 - **Existing edits** · A different file at the destination stops that restore. The queue preserves downloaded parts and existing output.
 
+**Delivered** and **Checked** count original files, including LRF sidecars. A day with 22 videos and 22 LRF files has 44 files. Acknowledging delivery alone leaves deletion locked. Once all selected files pass verification, choose **Delete**, review the list and confirm. The last-copy word appears in the same dialog.
+
 Click any day’s card, Mac or Telegram count to inspect the location. A separate review lists names and remaining copies. Mac library, Downloads, temporary files and editing folders can be selected independently. A last copy needs typed confirmation. For Desktop-only messages, finish removal inside Telegram. Direct Telegram deletion requires an authenticated API index.
 
 ## From card to archive

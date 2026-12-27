@@ -32,6 +32,12 @@ Use the demo on port 17847 for UI work. It is read-only. Review the day cards, r
 - Read [architecture](docs/ARCHITECTURE.md) before changing persistence. Keep old metadata readable during downgrade. Test both activation and rollback.
 - Keep runtime paths in `manage.RUNTIME` in sync with imports and static assets. For new modules add an installer test. Changes should be safe on a clean account with no camera and no credentials.
 
+## Required checks on every change
+
+Always verify Russian, English and Simplified Chinese together, including fixes outside the UI. Run `.venv/bin/python -B scripts/check_day.py` with Chrome and Playwright alongside the unit tests. Check visible text, button labels, tooltips, accessible names, dates, counters, warnings, errors and confirmation words. Check scrolling and footer visibility on narrow and wide screens. Add regression coverage in every locale for changed flows. Never publish a release with a failing locale check. Use synthetic fixtures for every destructive test.
+
+Keep day delivery and audit counters in original files, including sidecars. A ZIP set represents one original. A handoff or a manual delivery acknowledgment alone cannot enable removal. Require a completed check for every file in the selected scope at preview and at confirmation, including temporary files and cleanup during low-space transfers. Keep typed last-copy confirmation inside the final dialog.
+
 ## Shipping
 
 Write an automated regression test for every fix and cover new behavior before release. Keep each shipped change traceable to a new numbered release. Update the first entry in [CHANGELOG.md](CHANGELOG.md) with user-visible changes and any migration notes. Review staged paths and content. Push only when authorized. Prefer a PR against `main`. Each passing push to main gets a release via Actions. Never recycle a tag, overwrite a release or rewrite shared history. Check the workflow and public release before reporting a version as available. Record tests, limitations, the changed files and rollback instructions in the handoff.

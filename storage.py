@@ -135,6 +135,15 @@ def cards():
     return disks
 
 
+def receipt_checked(versions):
+    """Use the same evidence for the dashboard and every removal path."""
+    tg = versions.get("tg", {})
+    parts = tg.get("parts", [])
+    return bool(tg.get("complete") and parts and (
+        tg.get("verified") or all(p.get("desktopAuditedAt") or p.get("desktopVerified") for p in parts)
+    ))
+
+
 def remote_groups(docs):
     result = defaultdict(list)
     for d in docs:
@@ -418,9 +427,7 @@ class Library:
                         places=list(v),
                         remoteComplete=bool(v.get("tg", {}).get("complete")),
                         deliveryAudit=any(p.get("desktopAuditedAt") for p in v.get("tg",{}).get("parts",[])),
-                        receiptChecked=bool(v.get("tg",{}).get("complete") and
-                            (v["tg"].get("verified") or all(
-                                p.get("desktopAuditedAt") or p.get("desktopVerified") for p in v["tg"]["parts"]))),
+                        receiptChecked=receipt_checked(v),
                         remoteLive=bool(v.get("tg", {}).get("live")),
                         attachments=[part["name"] for part in v.get("tg",{}).get("parts",[])],
                         parts=len(v.get("tg", {}).get("parts", [])),

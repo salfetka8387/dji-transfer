@@ -53,4 +53,4 @@ Use the development environment. The coverage tool is optional for local runs an
 .venv/bin/python -m coverage report -m
 ```
 
-The dashboard test uses Node's built-in test runner. The optional browser pass checks all three languages at eight viewport widths. Review the file counts with an incomplete group as well as a completed queue. A real Telegram receipt still requires a separate review in Saved Messages.
+The dashboard test uses Node's built-in test runner. Run `.venv/bin/python -B scripts/check_day.py` on every change. The release checks exercise Russian, English and Simplified Chinese at eight dashboard widths, then check a scrollable file list and the confirmation dialog. Review the file counts with an incomplete group as well as a completed queue. A real Telegram receipt still requires a separate review in Saved Messages.

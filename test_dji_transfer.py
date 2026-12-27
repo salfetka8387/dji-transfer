@@ -160,7 +160,50 @@ class Offline(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.job("copy")
 
+    def audit_desktop(self):
+        day = self.lib.rows[self.ident]["day"]
+        self.lib.data["remote"] = [
+            dict(name=p.name, day=day, original=p.stat().st_size, size=p.stat().st_size,
+                 index=1, last=True, sha=hashlib.sha256(p.read_bytes()).hexdigest(),
+                 desktopConfirmed=True, desktopAuditedAt=1)
+            for p in (self.src, self.lrf)
+        ]
+        self.lib.scan()
+
+    def test_no_receipt_or_partial_receipt_blocks_removal_everywhere(self):
+        self.job("copy")
+        for place in ("sd01", "mac"):
+            with self.assertRaisesRegex(ValueError, "сверку"):
+                self.e.plan([self.ident], [place])
+        self.audit_desktop()
+        self.lib.data["remote"][1].pop("desktopAuditedAt")
+        self.lib.scan()
+        for place in ("sd01", "mac", "tg", "export", "staged"):
+            with self.assertRaisesRegex(ValueError, "сверку"):
+                self.e.plan([self.ident], [place])
+        self.assertFalse(self.e.tokens)
+        self.assertTrue(self.src.exists() and self.lrf.exists())
+
+    def test_receipt_revocation_and_replacement_invalidate_open_confirmation(self):
+        for replacement in (None, 2):
+            self.audit_desktop()
+            ticket = self.e.plan([self.ident], ["sd01"])
+            self.lib.data["remote"][0]["desktopAuditedAt"] = replacement
+            with self.assertRaises(ValueError):
+                self.e.delete(ticket["token"], "УДАЛИТЬ")
+            self.assertTrue(self.src.exists() and self.lrf.exists())
+
+    def test_changed_local_content_rejected_even_with_same_name_and_size(self):
+        self.audit_desktop()
+        self.lrf.write_bytes(b"other")
+        self.lib.scan()
+        ticket = self.e.plan([self.ident], ["sd01"])
+        with self.assertRaisesRegex(ValueError, "отличается"):
+            self.e.delete(ticket["token"], "УДАЛИТЬ")
+        self.assertTrue(self.src.exists() and self.lrf.exists())
+
     def test_last_approval_expiry_change(self):
+        self.audit_desktop()
         a = self.e.plan([self.ident], ["sd01"])
         self.assertEqual(len(a["last"]), 2)
         with self.assertRaises(ValueError):
@@ -176,6 +219,7 @@ class Offline(unittest.TestCase):
 
     def test_surviving_copy_must_match(self):
         self.job("copy")
+        self.audit_desktop()
         p = next(self.lib.root.rglob("*.OSV"))
         p.write_bytes(b"X" * len(self.raw))
         self.lib.scan()
@@ -187,6 +231,7 @@ class Offline(unittest.TestCase):
 
     def test_offline_never_protects(self):
         self.job("copy")
+        self.audit_desktop()
         self.lib.find = lambda: {}
         self.lib.scan()
         self.assertEqual(self.lib.view()["items"][0]["states"]["sd01"], "offline")

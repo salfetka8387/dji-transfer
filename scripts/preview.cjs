@@ -1,24 +1,31 @@
 // Render only the synthetic demo. The production port is deliberately excluded.
 const {chromium} = require('playwright')
 const assert = require('node:assert/strict')
+const generate = !process.argv[2]
+const origin = process.argv[2] || 'http://127.0.0.1:17847'
+assert.match(origin,/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/)
+assert.notEqual(new URL(origin).port,'17846')
 ;(async () => {
   const browser = await chromium.launch({channel:'chrome',headless:true})
   try {
     const page = await browser.newPage({viewport:{width:1440,height:990},locale:'ru-RU'})
     const errors = []
     page.on('pageerror', e=>errors.push(e.message))
-    await page.route('**/*', r=>r.request().url().startsWith('http://127.0.0.1:17847/') &&
+    await page.route('**/*', r=>r.request().url().startsWith(origin+'/') &&
       r.request().method()==='GET' ? r.continue() : r.abort())
-    await page.goto('http://127.0.0.1:17847/')
+    await page.goto(origin+'/')
     await page.getByRole('heading',{name:'North Coast'}).waitFor({timeout:90000})
     assert.equal(await page.locator('tbody tr').count(),6)
-    page.setDefaultTimeout(30000); const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
+    page.setDefaultTimeout(30000)
+    const expected = {ru:['Доставлено','Сверено'], zh:['已送达','已核对'], en:['Delivered','Checked']}
     for (const code of ['ru','zh','en']) {
       if (code!=='ru') {
         await Promise.all([page.waitForEvent('load'),page.locator('#language').selectOption(code)])
       }
       await page.locator('tbody tr').first().waitFor({timeout:90000})
-      assert.match(await page.locator('.folder.chosen').innerText(),expected[code])
+      assert.deepEqual(await page.locator('.folder.chosen .receipt-row span').allTextContents(),expected[code])
+      assert.deepEqual(await page.locator('.folder.chosen .receipt-row b').allTextContents(),['4/12','4/12'])
+      assert.deepEqual(await page.locator('.folder').first().locator('.receipt-row.done b').allTextContents(),['11/11','11/11'])
       assert.deepEqual(await page.locator('.folder.chosen .location-count b').allTextContents(),['12/12','6/12','4/12'])
       assert.equal(await page.locator('.location-count').count(),12)
       assert.equal(await page.locator('.language-flag svg:visible').getAttribute('data-lang'),code)
@@ -27,11 +34,14 @@ const assert = require('node:assert/strict')
         await page.setViewportSize({width,height:990})
         await page.waitForTimeout(300)
         assert.equal(await page.locator('aside').isVisible(),width>990)
-        assert.deepEqual(await page.locator('.folder,.folders,.location-count,.locations,header').evaluateAll(elements=>
+        assert.deepEqual(await page.locator('.folder,.folders,.location-count,.locations,.receipt-row,header').evaluateAll(elements=>
           elements.filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[innerWidth,e.clientWidth,e.scrollWidth,e.textContent.trim().slice(0,16)])),[])
       }
       const inspect=async(selector)=>{
-        const content=await page.locator(selector).innerText()
+        const scope=page.locator(selector)
+        const attrs=await scope.locator('[title],[aria-label],[placeholder]').evaluateAll(nodes=>
+          nodes.flatMap(n=>['title','aria-label','placeholder'].map(k=>n.getAttribute(k)||'')).join(' '))
+        const content=(await scope.innerText())+' '+attrs
         assert(!content.includes('${t('))
         if(code!=='ru')assert.deepEqual(content.replaceAll('Русский','').match(/[а-яё]+/gi),null)
       }
@@ -42,6 +52,7 @@ const assert = require('node:assert/strict')
         await inspect('dialog')
         assert.equal(await page.locator('dialog [data-act="confirmDelete"]').count(),0)
         if(target==='.download-day') assert.match(await page.locator('dialog').innerText(),/Downloads\/DJI\/2024-04-04/)
+        else assert(await page.locator('dialog [data-act=planDay]').isDisabled())
         await page.locator('dialog [data-act=close]').first().click()
       }
       for(const v of ['info','telegram','bulkcopy']) {
@@ -55,13 +66,13 @@ const assert = require('node:assert/strict')
       await page.locator('aside [data-v="North Coast"]').first().click()
       await page.locator('.folder .open-day').last().click()
       console.log(code,await page.locator('#language').inputValue(),await page.locator('article.folder').last().innerText())
-      if(code==='zh')await page.screenshot({path:'assets/library-zh.png'})
+      if(generate && code==='zh')await page.screenshot({path:'assets/library-zh.png'})
     }
-    await page.screenshot({path:'assets/library.png'})
+    if(generate) await page.screenshot({path:'assets/library.png'})
     await page.locator('#qicon').click()
     await page.locator('.transfer-footer').waitFor()
     assert.equal(await page.locator('.live-transfer').count(),1)
-    await page.screenshot({path:'assets/queue.png',clip:{x:280,y:70,width:1140,height:530}})
+    if(generate) await page.screenshot({path:'assets/queue.png',clip:{x:280,y:70,width:1140,height:530}})
     assert.deepEqual(errors,[])
   } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

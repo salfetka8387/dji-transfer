@@ -24,17 +24,82 @@ assert(fs.existsSync(path.join(camera,name)))
     page.on('pageerror', e=>errors.push(e.message))
     await page.route('**/*', r=>r.request().url().startsWith(origin+'/') ? r.continue() : r.abort())
     await page.goto(origin)
-    const loc = k=>page.locator('.folder.chosen [data-location="'+k+'"]')
+    const loc = k=>page.locator('.folder[data-v="2024-04-25"] [data-location="'+k+'"]')
     const modal = page.locator('dialog[open]')
     const act = v=>modal.locator('[data-act="'+v+'"]').first()
     await loc('mac').waitFor()
-    assert.equal(await page.locator('tbody tr').count(),1)
-    assert((await page.locator('tbody').innerText()).includes(name))
-    for (const k of ['mac','sd']) {
-      await loc(k).click()
-      await act('planDay').click()
-      assert.equal(await modal.locator('.file').count(),2)
+    const labels = {
+      ru: ['Удалить','Подтвердить удаление','Удаление недоступно','УДАЛИТЬ'],
+      en: ['Delete','Confirm deletion','Deletion is locked','DELETE'],
+      zh: ['删除','确认删除','删除已锁定','删除']
+    }
+    const language = async code=>{
+      if(await page.locator('#language').inputValue()!==code)
+        await Promise.all([page.waitForEvent('load'),page.locator('#language').selectOption(code)])
+      await loc('mac').waitFor()
+      assert.equal(await page.locator('#language').inputValue(),code)
+    }
+    const translated = async code=>{
+      // Paths are user data and can contain localized directory names.
+      const text = (await modal.innerText()).split('\n').filter(s=>!s.startsWith('/')).join('\n')
+      if(code!=='ru')assert.doesNotMatch(text,/[а-яё]/i)
+      assert.doesNotMatch(text,/undefined|\$\{t\(/)
+    }
+    for (const code of ['en','zh','ru']) {
+      await language(code)
+      const [remove, confirm, locked] = labels[code]
+      for (const k of ['mac','sd']) {
+        await loc(k).click()
+        assert.equal(await act('planDay').innerText(),remove)
+        await translated(code)
+        await act('planDay').click()
+        await act('confirmDelete').waitFor()
+        assert.equal(await act('confirmDelete').innerText(),confirm)
+        assert.equal(await modal.locator('.file').count(),2)
+        await translated(code)
+        await act('close').click()
+      }
+      for (const [day,k] of [['24','mac'],['24','tg'],['23','mac']]) {
+        await page.locator('.folder[data-v="2024-04-'+day+'"] [data-location="'+k+'"]').click()
+        if(day==='23') {
+          await act('planDay').click()
+          await act('confirmDelete').waitFor()
+          assert.equal(await act('confirmDelete').innerText(),confirm)
+          assert.equal(await modal.locator('#answer').count(),1)
+        } else {
+          assert(await act('planDay').isDisabled())
+          assert((await modal.innerText()).includes(locked))
+        }
+        assert.equal(await modal.locator('.file').count(),48)
+        await translated(code)
+        for (const [width,height] of [[390,568],[1240,820]]) {
+          await page.setViewportSize({width,height})
+          const ok = await modal.evaluate(node=>{
+            const body=node.querySelector('.modal-body'), foot=node.querySelector('footer')
+            const y=foot.getBoundingClientRect().top
+            body.scrollTop=body.scrollHeight
+            const bottom=node.querySelector('.file:last-child').getBoundingClientRect().bottom
+            const valid=body.scrollTop>0 && bottom<=y+1 && foot.getBoundingClientRect().top===y &&
+              (!node.querySelector('#answer') || node.querySelector('#answer').getBoundingClientRect().bottom<=y+1) &&
+              node.scrollHeight<=node.clientHeight+1 && body.scrollWidth<=body.clientWidth+1 &&
+              foot.getBoundingClientRect().bottom<=innerHeight && foot.scrollWidth<=foot.clientWidth+1
+            body.scrollTop=0
+            return valid
+          })
+          assert(ok,'Scrolling, footer and file visibility: '+[code,k,width])
+        }
+        await act('close').click()
+      }
+      await page.locator('.folder[data-v="2024-04-24"] .open-day').click()
+      await page.locator('tbody [data-act="info"]').first().click()
+      assert(await act('remove').isDisabled())
       await act('close').click()
+      assert(await page.locator('#dock [data-act=remove]').isDisabled())
+      await page.locator('.folder[data-v="2024-04-25"] .open-day').click()
+      await page.locator('.folder.chosen .download-day').click()
+      await translated(code)
+      await act('close').click()
+      console.log(code, 'Verified and locked flows, translations and scrolling passed')
     }
     await loc('tg').click()
     assert.equal(await act('confirmDelete').count(),0)
@@ -61,14 +126,18 @@ assert(fs.existsSync(path.join(camera,name)))
     await act('planDay').click()
     await act('confirmDelete').click()
     await modal.waitFor({state:'hidden'})
-    await loc('mac').click()
-    await act('planDay').click()
-    await act('last').click()
-    await page.locator('#answer').fill('not confirmed')
-    await act('confirmDelete').click()
-    await page.locator('#err:not(:empty)').waitFor()
-    assert(await modal.isVisible())
-    await act('close').click()
+    for (const code of ['en','zh','ru']) {
+      await language(code)
+      await loc('mac').click()
+      await act('planDay').click()
+      await page.locator('#answer').fill('not confirmed')
+      await act('confirmDelete').click()
+      await page.locator('#err:not(:empty)').waitFor()
+      assert((await modal.innerText()).includes(labels[code][3]))
+      await translated(code)
+      assert(await modal.isVisible())
+      await act('close').click()
+    }
     assert.deepEqual(errors,[])
     console.log('PASS: restored exact clip and LRF, checked scope and last-copy challenge.')
   } finally {

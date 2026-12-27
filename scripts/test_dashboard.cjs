@@ -52,3 +52,24 @@ test('day actions keep the selected store separate from the other copies',()=>{
   assert.equal(checkedDelivery(copy),false)
   assert.equal(checkedDelivery({...copy,details:copy.details.map(f=>({...f,receiptChecked:true}))}),true)
 })
+
+test('delivery and verification count files separately, including each LRF exactly once',()=>{
+  const helpers = source.slice(source.indexOf('function stagedFor('),source.indexOf('function locationStrip('))
+  const parts = source.slice(source.indexOf('function fileStatus('),source.indexOf('function livePanel('))
+  const {fileComposition,dayTransfer,removalReady,dayCounts} = require('node:vm').runInNewContext(
+    helpers + parts + ';({fileComposition,dayTransfer,removalReady,dayCounts})',
+    {t:x=>x,language:'ru',sessionProgress:()=>null,icon:()=>''})
+  const clips=Array.from({length:22},(_,i)=>({...row,id:String(i),states:{tg:'confirmed'},
+    details:row.details.map(f=>({...f,remoteComplete:true,receiptChecked:true,parts:f.name.endsWith('LRF')?1:5}))}))
+  const status = ()=>dayTransfer('sample',clips,dayCounts(clips,[],{}))
+  assert.equal(fileComposition(clips),'22 видео + 22 LRF')
+  assert.equal((status().match(/44<small>\/44/g)||[]).length,2)
+  assert.equal(removalReady(clips),true)
+  clips[0].details[1].receiptChecked=false
+  assert.equal(removalReady(clips),false)
+  assert.equal(removalReady([]),false)
+  assert.match(status(),/delivery done[^]*44<small>\/44[^]*audit partial[^]*43<small>\/44/)
+  clips[0].details[1].receiptChecked=true
+  clips[0].conflict=true
+  assert.equal(removalReady(clips),false)
+})

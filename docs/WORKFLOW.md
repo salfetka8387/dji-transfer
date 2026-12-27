@@ -14,7 +14,7 @@ A recording groups files by shooting day and stem. An OSV file and its LRF sidec
 | На сверке | Bytes read, receipt pending | Do not delete anything based on this state. |
 | Уточняем время | The rate is missing, unstable or stale | Wait for recent progress. |
 
-The day percentage uses **bytes**. The counters use **complete recordings**. For example, one large 40 GB recording can account for half the bytes in an 80 GB day with ten recordings. The app estimates time by the slower remaining stage because copying and sending can overlap. The ETA excludes the final manual review.
+The day percentage uses **bytes**. The day card compares **original files** at each location, delivered and checked. A video and its LRF occupy two of those slots. The queue also tracks whole recordings and individual Telegram attachments with separate labels. The app estimates time by the slower remaining stage because copying and sending can overlap. The ETA excludes the final manual review.
 
 ## Desktop handoff
 
@@ -31,5 +31,7 @@ Desktop handoff requires a user confirmation in the app. This public build does 
 5. If any part is missing or the digests differ, keep the source, stop cleanup and collect a redacted report.
 
 ## Cleanup
+
+The app locks removal until every selected recording, including every sidecar and archive volume, has verification evidence. An acknowledgment of delivery alone cannot unlock it. Click a location, choose **Delete**, check the selected copies, then **Confirm deletion**. If another complete copy cannot be established, the same dialog requires the localized confirmation word. Both the preview and the server check the selection. Changed verification evidence invalidates the confirmation.
 
 Review the selected date, file names and locations every time. Files can be removed permanently. A whole recording includes its companion files. A delivered group and a downloaded, hash-matched archive provide different levels of evidence. An application rollback does not recover media.

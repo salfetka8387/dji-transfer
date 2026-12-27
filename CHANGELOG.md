@@ -1,5 +1,12 @@
 # Release notes
 
+## One unit for delivery and verification · 0.1
+
+- Compare delivered and checked files side by side with the same total. Each day shows the mix of videos, photos and LRF sidecars. ZIP volumes count as a single source.
+- Keep deletion locked until the whole selection has been checked. Choose **Delete**, review the scrollable list and confirm. Last-copy protection is part of that same dialog.
+- Recheck the receipt, file identity and available source hashes before removal, including low-space cleanup. Delivery acknowledgment alone cannot authorize deletion.
+- Check the dashboard, restoration, confirmation words, disabled actions and long lists in Russian, English and Simplified Chinese on every build.
+
 ## Check day recovery in every build · 0.1
 
 - Use **Download day** below the Telegram count to restore recordings and sidecars to `~/Downloads/DJI/YYYY-MM-DD/`. The queue lists missing attachments and extracts complete recordings in any order.

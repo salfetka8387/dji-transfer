@@ -299,6 +299,19 @@ function onThisMac(row, jobs) {
 function checkedDelivery(row) {
   return row.details.length>0 && row.details.every(f=>f.receiptChecked)
 }
+function removalReady(rows) {
+  return rows.length>0 && rows.every(r=>!r.conflict && checkedDelivery(r))
+}
+function removalReason(rows) {
+  if (rows.some(r=>r.conflict)) return t('Обнаружены разные файлы с одним именем. Разреши конфликт в Finder.')
+  return t('Удаление недоступно. Сначала заверши сверку всех выбранных файлов с «Избранным».')
+}
+function removeButton(rows, action='remove', value='', suffix='', style='red') {
+  const allowed=removalReady(rows)
+  const label=t('Удалить')+suffix
+  const button=btn(action,label,'trash',allowed?style:'locked',value)
+  return allowed ? button : button.replace('<button ', '<button disabled title="'+esc(removalReason(rows))+'" ')
+}
 function dayItems(value) {
   return state.items.filter(r=>r.trip===trip && r.day===value)
 }
@@ -327,7 +340,7 @@ function dayCounts(rows, jobs, drives) {
         c.temp++
         if (current.localFiles[f.name] === 'zip') c.zip++
       }
-      if (current?.state === 'received' || current?.receivedFiles?.includes(f.name)) c.tg++
+      if (f.receiptChecked || current?.state === 'received' || current?.receivedFiles?.includes(f.name)) c.tg++
       else if (f.remoteComplete) {
         if (row.states.tg === 'cached') c.cached++
         else c.tg++
@@ -337,8 +350,20 @@ function dayCounts(rows, jobs, drives) {
   return c
 }
 
-function locationStrip(rows, restore) {
-  const c = dayCounts(rows, state.jobs, state.drives)
+function fileComposition(rows) {
+  const kinds = new Map()
+  for(const file of rows.flatMap(r=>r.details)) {
+    const ext=file.name.split('.').pop().toUpperCase()
+    const kind=/^(OSV|MP4|MOV|M4V|AVI|MXF|MTS|INSV)$/.test(ext)?'video':
+      /^(JPE?G|DNG|PNG|HEIC|TIFF?|RAW)$/.test(ext)?'photo':ext
+    kinds.set(kind,(kinds.get(kind)||0)+1)
+  }
+  return [...kinds].map(([kind,n])=>{
+    const label=kind==='video'?t('видео'):kind==='photo'?t('фото'):kind
+    return n+' '+(language==='en' && n===1 && ['video','photo'].includes(kind)?kind:label)
+  }).join(' + ')
+}
+function locationStrip(rows, restore, c) {
   const columns = [['sd',t('Карта')],['mac','Mac'],['tg','Telegram']]
   const visible = key => key === 'tg' ? c.tg+c.cached : c[key]
   const d = rows[0].day
@@ -346,7 +371,7 @@ function locationStrip(rows, restore) {
   if (c.temp) notes.push(t('Временно на Mac') + ' · ' + c.temp + (c.zip ? ' (' + c.zip + ' ' + t('в ZIP') + ')' : ''))
   if (c.cached) notes.push(t('Список Telegram') + ' · ' + c.cached)
   if (c.offline) notes.push(t('Карта отключена') + ' · ' + c.offline)
-  return `<div class="day-files"><span>${t('Файлы')}</span><span>${groupSize(rows)}</span></div>
+  return `<div class="day-files"><span>${esc(fileComposition(rows))}</span><span>${groupSize(rows)}</span></div>
     <div class="locations">${columns.map(([key,name]) =>
       `<button data-act="dayLocation" data-v="${d}|${key}" class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
         <span>${icon(key)}${name}</span><b>${visible(key)}<small>/${c.total}</small></b>
@@ -357,11 +382,12 @@ function folders() {
   return `<div class="folders">${days
     .map((d, i) => {
       const rows = scope.filter((r) => r.day === d)
+      const tally = dayCounts(rows,state.jobs,state.drives)
       const available = rows.some(r=>r.details.some(f=>f.remoteComplete))
       const restore = available ? btn('restoreDay',t('Скачать день'),'download','download-day',d) : ''
       return `<article data-v="${d}" class="folder ${d === day ? 'chosen' : ''}">
         <button class="line open-day" data-act="day" data-v="${d}">${art(i)}<span><strong>${dayName(i + 1)}</strong><span class="meta">${date(d)}</span></span>${icon('next','right')}</button>
-        ${locationStrip(rows,restore)}${dayTransfer(d,rows)}</article>`
+        ${locationStrip(rows,restore,tally)}${dayTransfer(d,rows,tally)}</article>`
     })
     .join('')}</div>`
 }
@@ -555,41 +581,31 @@ function fileLabel(name, p) {
   if (!m) return ''
   return '№' + m[1] + (m[3] ? ' ' + t('· часть') + ' ' + Number(m[3]) + ' ' + t('из') + ' ' + p.partCount : ' · ' + m[2])
 }
-function dayTransfer(day, rows) {
+function fileStatus(kind,label,n,total) {
+  const complete = n===total && total>0
+  const hint=kind==='audit' && complete ? t('Сверка завершена') : label
+  return `<div role="group" class="receipt-row ${kind}${complete?' done':n?' partial':''}" title="${hint}"
+    aria-label="${hint} · ${t('Файлы')} · ${n} ${t('из')} ${total}">
+    <i aria-hidden="true" style="--progress:${total?n/total*100:0}%">${complete?icon(kind==='delivery'?'tg':'check'):''}</i><span>${label}</span><b>${n}<small>/${total}</small></b></div>`
+}
+function dayTransfer(day, rows, tally) {
   const p = sessionProgress()
   const pending = p?.daily?.find(d => d.day === day && d.delivered < d.count)
-  const have = rows.filter(r => ['yes','cached','verified','confirmed'].includes(r.states.tg) ||
-    receivedInSession(r)).length
-  const cached = rows.some(r => r.states.tg === 'cached' && !receivedInSession(r))
-  const total = rows.length
-  const complete = have === total && !cached && !pending
-  let label = cached ? t('Список Telegram') : have ? t('В Telegram') : t('Нет в Telegram')
-  let detail = have + ' ' + t('из') + ' ' + total + (complete ? ' ' + t('доставлено') : cached ? ' ' + t('в списке') : ' ' + t('в Telegram'))
-  const checked = rows.filter(checkedDelivery).length
-  if (!pending) {
-    label = checked===total ? t('Сверка завершена') : cached ? t('Без сверки') : label
-    detail += '<br>'+t('Сверено')+' '+checked+' '+t('из')+' '+total
-  }
-  let fraction = have / total
+  const checked = rows.flatMap(r=>r.details).filter(f=>f.receiptChecked).length
+  let transfer = ''
   if (pending) {
     const prior = p.daily.filter(d => d.day < day).reduce((n,d) => n+d.size, 0)
     const sent = pending.at ?? Math.min(pending.size, Math.max(pending.confirmed, p.telegram.at - prior, 0))
-    fraction = sent / pending.size
-    label = p.stale ? t('Последний замер') : !p.active ? t('На паузе') :
+    const fraction = pending.size ? Math.min(1,Math.max(0,sent/pending.size)) : 0
+    const label = p.stale ? t('Последний замер') : !p.active ? t('На паузе') :
       fraction === 1 ? t('Ждём отметку') : sent || pending.submitted ? t('Загрузка в Telegram') : t('Ждёт отправки')
-    const sentCount = pending.sent ?? pending.delivered
     const left = pending.left ?? Math.max(0, pending.size - sent)
-    const prepared = pending.submitted - sentCount
-    detail = t('Передано') + ' ' + sentCount + ' ' + t('из') + ' ' + pending.count +
-      (left ? ' ' + t('· ещё') + ' ' + amount(left) : '') +
-      `<br>${t('Сверено')} ` + pending.delivered + ' ' + t('из') + ' ' + pending.count +
-      (prepared ? ' ' + t('· в очереди') + ' ' + prepared : '')
+    transfer = `<div class="day-caption"><span>${icon('tg')} ${label}</span><b>${percentage(fraction,1)}%</b></div>
+      ${meter(fraction)}<div class="day-details">${t('Осталось')} ${amount(left)}</div>`
   }
-  const right = complete && checked===total ? icon('check') : cached ? '' : percentage(fraction, 1) + '%'
-  return `<div class="day-status ${complete&&checked===total?'complete':pending?'transmitting':''}">
-      <div class="day-caption"><span>${icon('tg')} ${label}</span><b>${right}</b></div>
-      ${meter(fraction,complete?'#24aa79':cached?'#97abc3':'#1683f2')}
-      <div class="day-details">${detail}</div>
+  return `<div class="day-status ${pending?'transmitting':''}">${transfer}
+      ${fileStatus('delivery',t('Доставлено'),tally.tg,tally.total)}
+      ${fileStatus('audit',t('Сверено'),checked,tally.total)}
     </div>`
 }
 function livePanel(p, compact = false) {
@@ -614,13 +630,13 @@ function livePanel(p, compact = false) {
   const detail=compact ? btn('queue',t('Подробнее'),'next','blue small') : btn('desktop',t('Открыть Telegram'),'tg','light small')
   return `<section class="live-transfer ${compact?'compact':''}" aria-label="${t('Текущая загрузка в Избранное')}">
       <div class="side-pair hero-head"><div><span class="hero-icon">${icon('tg')}</span><div><strong><span>${allDone?t('Доставлено'):t('Передано')} ${sent} ${t('из')} ${plural(total,t('записи'),t('записей'),t('записей'))}</span></strong>
-       <div class="hero-description">${t('Вся очередь ·')} ${amount(p.total)} ${t('· Сверено')} ${done} ${t('из')} ${total}</div></div></div>
+       <div class="hero-description">${t('Вся очередь ·')} ${amount(p.total)} ${t('· Сверено записей')} ${done} ${t('из')} ${total}</div></div></div>
        <div class="hero-end"><strong>${esc(clock)}</strong><small>${allDone ? t('Загрузка') : t('Окончание загрузки')}</small></div>
        ${detail}</div>
       <div class="marks" role="progressbar" aria-label="${t('Передано записей')}" aria-valuenow="${sent}" aria-valuemax="${total}">${Array.from({length:total},(_,i)=>'<i'+(i<done?' class="ok"':i<sent?' class="sent"':'')+'></i>').join('')}</div>
       ${!allDone ? steps('mac',t('Карта → Mac'),p.mac,camera,cardReady,cardReady?t('Скопировано'):eta(p,[p.mac])) +
         steps('tg','Mac → Telegram',p.telegram,upload,p.finished,eta(p,[p.telegram])) : ''}
-      ${!compact ? `<div class="by-day">${(p.daily||[]).map(d=>`<div><b>${date(d.day)}</b><span>${d.prepared} ${t('подготовлено')}</span><span>${d.sent ?? d.delivered} ${t('из')} ${d.count} ${t('передано')}</span><b>${t('Сверено')} ${d.delivered} ${t('из')} ${d.count}</b></div>`).join('')}</div>
+      ${!compact ? `<div class="by-day">${(p.daily||[]).map(d=>`<div><b>${date(d.day)}</b><span>${d.prepared} ${t('подготовлено')}</span><span>${d.sent ?? d.delivered} ${t('из')} ${d.count} ${t('передано')}</span><b>${t('Сверено записей')} ${d.delivered}/${d.count}</b></div>`).join('')}</div>
        <div class="transfer-footer">${t('В Telegram ждут отправки')} ${plural(p.pendingSend ?? p.pending,t('вложение'),t('вложения'),t('вложений'))} ${t('· Ждут сверки')} ${p.waitingCheck || 0} ${t('· Подтверждено')} ${p.received} ${t('из')} ${p.documents} (${amount(p.confirmed)}) · ${p.ended ? t('Завершено') : t('Замер')} ${t('в')} ${asTime}</div>
        <div class="transfer-help">${t('Передачу, остаток и время оцениваем по чтению файлов. Синие деления ждут сверки. Зелёные означают, что в «Избранном» подтверждены все части записи и LRF.')}</div>` : ''}
     </section>`
@@ -654,8 +670,11 @@ function waitActions(j) {
     return `<div class="hold"><b>${t('Отправь файлы в «Избранное»')}</b><p>${w.manual ? t('Не удалось открыть окно отправки. Нажми «Показать файлы» и перетащи их в «Избранное».') : t('В Telegram Desktop выбери «Избранное». Если выбор чата не открылся, перетащи вложения из «Показать файлы».')} ${t('Отправь без сжатия.')}${w.groupItems || w.names.length > 1 ? ' ' + t('Оставь «Группировать» включённым, чтобы части одной записи и её LRF были вместе.') : ''} ${t('После загрузки подтверди доставку здесь.')}</p>${files}
  <div class="actions">${btn('sent', t('Подтвердить отправку'), 'check', 'primary', j.id)}${btn('resend', t('Открыть в Telegram'), 'tg', 'light', j.id)}${btn('outbox', t('Показать файлы'), 'folder', 'soft', j.id)}</div>
  <p class="muted small">${t('Для проверки по SHA-256 скачай отправленные вложения обратно в папку Telegram Desktop или во «Входящие» DJI и нажми «Сверить файлы».')}</p></div>`
-  if (w.stage === 'space')
-    return `<div class="hold warn"><b>${t('Для следующей записи не хватает места')}</b><p>${esc(w.upcoming)}</p><p>${t('Нужно')} ${bytes(w.required, 2)} ${t('с учётом временных файлов. Свободно')} ${bytes(w.free, 2)}.</p>${w.cleanup.length ? `<p>${t('Можно освободить место за счёт уже отправленных записей этой очереди. Файлы на карте сохранятся.')}</p>${btn('spaceplan', t('Освободить место на Mac…'), 'trash', 'danger', j.id)}` : `<p>${t('Освободи место на Mac и продолжи задачу. Файлы на карте и в медиатеке сохранены.')}</p>`}</div>`
+  if (w.stage === 'space') {
+    const candidates=state.items.filter(r=>w.cleanup.includes(r.id))
+    const allowCleanup=candidates.length===w.cleanup.length && removalReady(candidates)
+    return `<div class="hold warn"><b>${t('Для следующей записи не хватает места')}</b><p>${esc(w.upcoming)}</p><p>${t('Нужно')} ${bytes(w.required, 2)} ${t('с учётом временных файлов. Свободно')} ${bytes(w.free, 2)}.</p>${allowCleanup ? `<p>${t('Можно освободить место за счёт уже отправленных записей этой очереди. Файлы на карте сохранятся.')}</p>${btn('spaceplan', t('Освободить место на Mac…'), 'trash', 'danger', j.id)}` : `<p>${t('Освободи место на Mac и продолжи задачу. Файлы на карте и в медиатеке сохранены.')}</p>`}</div>`
+  }
   return ''
 }
 let spaceRequest, confirmationPacket
@@ -680,7 +699,7 @@ function sentReview(id) {
     t('Все файлы появились в «Избранном»?'),
     `<p>${t('Проверь, что Telegram закончил отправку каждого вложения и сохранил его как файл.')}</p>
  <div class="flow">${j.wait.names.map((n) => `<div class="file">${esc(n)}</div>`).join('')}</div>
- <p>${t('DJI отметит отправку по твоему подтверждению, без проверки содержимого в Telegram. Для удаления копии на Mac понадобится отдельное подтверждение.')}</p>`,
+ <p>${t('Это подтвердит только доставку. Удаление останется недоступным до сверки всех файлов с «Избранным».')}</p>`,
     btn('ack', t('Да, отправлено'), 'check', 'primary', id),
   )
 }
@@ -767,7 +786,7 @@ function ops(rows, long = false) {
     (rows.some((r) => eligible(r, 'collect'))
       ? btn('transfer', long ? actions.collect : t('В медиатеку'), 'folder', 'soft', 'collect')
       : '') +
-    btn('remove', t('Удалить'), 'trash', 'red')
+    removeButton(rows)
   )
 }
 function render(reset = false) {
@@ -837,8 +856,10 @@ async function reload(force = false) {
 }
 
 function dialog(title, body, footer = '', after = '') {
-  modal.innerHTML = `<div class="between"><h2 id="mt">${esc(title)}</h2>${btn('close', '', 'close', 'muted', '', t('Закрыть'))}</div>${body}<div id="err" class="error" role="alert"></div>${footer ? '<footer>' + btn('close', t('Отмена'), '', 'soft') + footer + '</footer>' : ''}${after}`
+  modal.innerHTML = `<div class="between modal-head"><h2 id="mt">${esc(title)}</h2>${btn('close', '', 'close', 'muted', '', t('Закрыть'))}</div><div class="modal-body" tabindex="0" role="region" aria-labelledby="mt">${body}</div><div id="err" class="error" role="alert"></div>${footer ? '<footer>' + btn('close', t('Отмена'), '', 'soft') + footer + '</footer>' : ''}${after}`
   if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
+  modal.querySelector('.modal-body').scrollTop = 0
 }
 function info(id) {
   const r = state.items.find((r) => r.id === id)
@@ -862,6 +883,7 @@ function info(id) {
    .join('')}
  ${r.approx ? `<p>${t('Размер вложений в «Избранном» указан по данным Telegram Desktop и может быть округлён.')}</p>` : ''}
  ${r.conflict ? `<p class="warn">${t('Обнаружены разные файлы с одним именем. Разреши конфликт в Finder.')}</p>` : ''}
+ ${!r.conflict && !checkedDelivery(r) ? '<p class="locked-note">'+removalReason([r])+'</p>' : ''}
  <div class="options">${locations.map((l) => btn('finder', esc(loc(l)) + ' ' + t('в Finder'), 'folder', 'soft', l)).join('')}${r.conflict ? '' : ops([r], true)}</div>`,
   )
 }
@@ -954,7 +976,7 @@ function transfer(action) {
     actions[action],
     `<p>${count(rows)} · ${plural(relevant.length, t('файл'), t('файла'), t('файлов'))} · ${bytes(n)}</p><p>${text}</p>
  ${tip ? '<p>' + tip + '</p>' : ''}${archive ? '<p>'+t('Файлы Telegram Premium · до 3,9 ГБ каждый')+'</p>' : ''}<p>${t('Свободно на Mac ·')} ${bytes(state.mac.free, 2)}</p>
- ${archive ? `<p class="${low ? 'warn' : ''}">${low ? t('Вся группа на Mac не поместится.') + ' ' : ''}${t('Если места для следующей записи не хватит, DJI предложит удалить с Mac уже отправленные копии из этой очереди. Каждый раз потребуется подтверждение. Оригиналы на карте сохранятся.')}</p>` : low ? `<p class="warn">${t('На всю группу с временными файлами места не хватит. Можно подобрать часть записей.')}${offer ? ' ' + t('Или отправить через Mac только то, чего ещё нет в Telegram.') : ''}</p>` : ''}
+ ${archive ? `<p class="${low ? 'warn' : ''}">${low ? t('Вся группа на Mac не поместится.') + ' ' : ''}${t('Если места не хватит, с Mac можно будет удалить только сверенные копии из этой очереди. Каждый раз потребуется подтверждение. Оригиналы на карте сохранятся.')}</p>` : low ? `<p class="warn">${t('На всю группу с временными файлами места не хватит. Можно подобрать часть записей.')}${offer ? ' ' + t('Или отправить через Mac только то, чего ещё нет в Telegram.') : ''}</p>` : ''}
  <div class="flow">${relevant.map((f) => `<div class="file between"><span>${esc(f.name)}</span><small>${bytes(f.size, 2)}</small></div>`).join('')}</div>`,
     !archive && low
       ? btn('fit', t('Подобрать группу'), '', 'soft', action) +
@@ -981,14 +1003,17 @@ function dayLocation(value) {
   const desktop=key==='tg' && (state.telegram!=='ready'||files.some(f=>!f.remoteLive))
   const labels=rows.flatMap(r=>r.details.flatMap(f=>f.attachments||[]))
   const list=desktop && labels.length ? '<div class="flow">'+labels.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>' : fileList(files)
-  const audit=inventory(rows)+(files.some(f=>f.deliveryAudit) ?
+  const audit=inventory(rows)+(removalReady(rows) && files.some(f=>f.deliveryAudit) ?
     '<p class="small">'+t('Сверены имена, размеры в Telegram, группы и доставка. Побайтовая проверка требует скачивания.')+'</p>':'')
   if(!files.length) return dialog(title,audit+'<p>'+t('Здесь нет доступных файлов за этот день.')+'</p>')
+  if(!removalReady(rows)) return dialog(title,audit+'<p class="locked-note">'+removalReason(rows)+'</p>'+list,
+    removeButton(rows,'planDay'))
   const body=audit+list
   if (desktop) return dialog(title,body+'<p>'+t('В режиме Desktop удали выбранные сообщения в самом «Избранном». Прямое удаление доступно после подключения Telegram API и обновления списка.')+'</p>',
     btn('desktop',t('Открыть Telegram'),'tg','primary'))
-  const actions=options.map(l=>btn('planDay',t('Проверить удаление')+' · '+esc(loc(l)),'trash','danger',d+'|'+l)).join('')
-  dialog(title,body+'<p>'+t('Далее откроется список удаления. Другие хранилища останутся без изменений.')+'</p>',actions)
+  const actions=options.map(l=>removeButton(rows,'planDay',d+'|'+l,options.length>1?' · '+esc(loc(l)):'','danger')).join('')
+  const scope=options.length===1 ? '<p class="scope">'+esc(loc(options[0]))+' · '+files.length+' · '+bytes(sum(files))+'</p>' : ''
+  dialog(title,audit+scope+list,actions)
 }
 function restoreDay(d) {
   const rows=dayItems(d)
@@ -1011,13 +1036,14 @@ function restoreDay(d) {
 }
 
 function chooseRemoval() {
+  if(!removalReady(selected())) throw Error(removalReason(selected()))
   const places = unique(selected().flatMap((r) => Object.keys(r.states)))
   dialog(
     t('Откуда удалить?'),
     `<p>${t('Выбрано материалов ·')} ${selected().length}${t('. Оригиналы и LRF будут удалены вместе в отмеченных местах.')}</p>
  ${places
    .map((l) => {
-     let disabled = l === 'tg' ? state.telegram !== 'ready' : l.startsWith('sd') && !state.drives[l]
+     let disabled = l === 'tg' ? state.telegram !== 'ready' || selected().some(r=>r.details.some(f=>!f.remoteLive)) : l.startsWith('sd') && !state.drives[l]
      let text =
        l === 'work'
          ? t('Файлы из проекта монтажа')
@@ -1029,28 +1055,26 @@ function chooseRemoval() {
      return `<label class="check"><input type="checkbox" value="${esc(l)}" ${disabled ? 'disabled' : ''}><span>${esc(loc(l))}${text ? '<br><small>' + text + '</small>' : ''}</span></label>`
    })
    .join('')}`,
-    btn('plan', t('Продолжить'), '', 'danger'),
+    btn('plan', t('Удалить'), 'trash', 'danger'),
   )
 }
 let plan
-function review(last = false) {
+function review() {
   const danger = plan.last.length > 0
   let locations = unique(plan.detail.map((f) => loc(f.loc)))
   dialog(
-    last ? t('Подтверди удаление последней копии') : t('Удалить выбранные файлы?'),
+    danger ? t('Подтверди удаление последней копии') : t('Удалить выбранные файлы?'),
     `<p>${plan.day ? date(plan.day,true)+' · ':''}${esc(locations.join(' · '))} · ${plan.detail.length} · ${bytes(sum(plan.detail))}</p>
  ${danger ? `<p class="warn">${t('Для')} ${plan.last.length} ${t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')}</p>` : ''}
+ <p>${t('Файлы будут удалены без корзины. Перед удалением приложение ещё раз проверит копии.')}</p>
  <div class="flow">${plan.detail
-   .filter((x) => !last || plan.last.includes(x.name))
    .map(
      (f) =>
        `<div class="file">${esc(f.name)}<small>${esc(f.path || t('Избранное ·') + ' ' + plural(f.count, t('вложение'), t('вложения'), t('вложений')))}</small>${f.kept?.length?'<small>'+t('Останется')+' · '+esc(f.kept.map(loc).join(', '))+'</small>':''}</div>`,
    )
    .join('')}</div>
- ${last ? `<label>${t('Введи УДАЛИТЬ, чтобы подтвердить')}<input id="answer" autocomplete="off" spellcheck="false"></label>` : `<p>${t('Файлы будут удалены без корзины. Перед удалением приложение ещё раз проверит копии.')}</p>`}`,
-    danger && !last
-      ? btn('last', t('Далее'), '', 'danger')
-      : btn('confirmDelete', t('Удалить безвозвратно'), 'trash', 'danger'),
+ ${danger ? `<label>${t('Введи УДАЛИТЬ, чтобы подтвердить')}<input id="answer" autocomplete="off" spellcheck="false"></label>` : ''}`,
+    btn('confirmDelete', t('Подтвердить удаление'), 'trash', 'danger'),
   )
 }
 function switchView(v) {
@@ -1094,7 +1118,8 @@ async function doAction(a, v) {
   if (a === 'planDay') {
     const [d,l]=v.split('|')
     const rows=dayItems(d)
-    const ids=rows.filter(r=>l==='staged'?r.details.some(f=>stagedFor(r,state.jobs)[f.name]):r.states[l]).map(r=>r.id)
+    if(!removalReady(rows)) throw Error(removalReason(rows))
+    const ids=rows.map(r=>r.id)
     plan=await api('/plan',{locations:[l],ids})
     plan.day=d
     review()
@@ -1210,12 +1235,12 @@ async function doAction(a, v) {
   if (a === 'transfer') transfer(v)
   if (a === 'remove') chooseRemoval()
   if (a === 'plan') {
+    if(!removalReady(selected())) throw Error(removalReason(selected()))
     const locations = [...modal.querySelectorAll('input:checked')].map((f) => f.value)
     if (!locations.length) throw Error(t('Отметь хотя бы одно место'))
     plan = await api('/plan', { locations, ids: [...sel] })
     review()
   }
-  if (a === 'last') review(true)
   if (a === 'confirmDelete') {
     const answer = $('#answer')?.value || 'ok'
     if (plan.last.length && answer !== t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
@@ -1275,6 +1300,7 @@ document.addEventListener('click', async (e) => {
   }
   let b = e.target.closest('button[data-act]')
   if (b) {
+    if (b.disabled) return
     const a = b.dataset.act
     b.disabled = true
     try {
@@ -1360,7 +1386,8 @@ function translationCatalog() {
     ["Без сверки", ["Not checked", "尚未核对"]],
     ["Здесь нет доступных файлов за этот день.", ["No files are available here for this day.", "此位置没有当天的可用文件。"]],
     ["В режиме Desktop удали выбранные сообщения в самом «Избранном». Прямое удаление доступно после подключения Telegram API и обновления списка.", ["In Desktop mode, remove selected messages in Saved Messages. To delete here, connect the Telegram API and refresh the index.", "桌面模式下，请在收藏夹中删除所选消息。连接 Telegram API 并刷新索引后可在此处删除。"]],
-    ["Проверить удаление", ["Review deletion", "查看删除清单"]],
+    ["Удаление недоступно. Сначала заверши сверку всех выбранных файлов с «Избранным».", ["Deletion is locked. Verify all selected files against Saved Messages first.", "删除已锁定。请先对照收藏夹核对所有选中的文件。"]],
+    ["Подтвердить удаление", ["Confirm deletion", "确认删除"]],
     ["Далее откроется список удаления. Другие хранилища останутся без изменений.", ["Review the exact files before confirming. Other locations will stay unchanged.", "确认前请查看要删除的文件。其他位置的副本将保持不变。"]],
     ["Часть файлов отсутствует в Telegram. В очередь попадут только полные комплекты частей.", ["Some files are missing from Telegram. Only complete sets of parts will enter the queue.", "Telegram 中缺少部分文件。仅分卷完整的文件会加入队列。"]],
     ["На весь день места не хватает. Загрузка остановится перед записью, которая не помещается.", ["The full day will not fit. The queue will pause before a recording exceeds the available space.", "空间不足以保存全天素材。队列会在遇到空间不足的记录前暂停。"]],
@@ -1494,6 +1521,7 @@ function translationCatalog() {
     ["Ждёт отправки", ["Waiting to send", "等待发送"]],
     ["Передано", ["Sent", "已传输"]],
     ["Сверено", ["Checked", "已核对"]],
+    ["Сверено записей", ["Recordings checked", "已核对记录"]],
     ["· в очереди", ["· queued", "· 排队中"]],
     ["Копирование завершено", ["Copy complete", "拷贝完成"]],
     ["Подготовка файлов", ["Preparing files", "正在准备文件"]],
@@ -1513,7 +1541,7 @@ function translationCatalog() {
     ["записи", ["recordings", "条记录"]],
     ["записей", ["recordings", "条记录"]],
     ["Вся очередь ·", ["Entire queue ·", "全部队列 ·"]],
-    ["· Сверено", ["· Checked", "· 已核对"]],
+    ["· Сверено записей", ["· Recordings checked", "· 已核对记录"]],
     ["Загрузка", ["Upload", "上传"]],
     ["Окончание загрузки", ["Estimated finish", "预计完成"]],
     ["Передано записей", ["Recordings sent", "已传输的记录"]],
@@ -1563,7 +1591,7 @@ function translationCatalog() {
     ["Задача изменилась", ["The job changed", "任务已更改"]],
     ["Все файлы появились в «Избранном»?", ["Are all files in Saved Messages?", "所有文件都已收到并保存在收藏夹吗？"]],
     ["Проверь, что Telegram закончил отправку каждого вложения и сохранил его как файл.", ["Check that Telegram finished uploading every attachment as a document.", "请检查 Telegram 是否已将每个附件作为文件上传完成。"]],
-    ["DJI отметит отправку по твоему подтверждению, без проверки содержимого в Telegram. Для удаления копии на Mac понадобится отдельное подтверждение.", ["DJI will record your confirmation without checking the contents in Telegram. Removing the Mac copy requires a separate confirmation.", "DJI 将记录你的手动确认，未核验 Telegram 中的文件内容。删除 Mac 副本需要另行确认。"]],
+    ["Это подтвердит только доставку. Удаление останется недоступным до сверки всех файлов с «Избранным».", ["This confirms delivery only. Deletion stays locked until all files are checked against Saved Messages.", "这仅确认送达。对照收藏夹核对全部文件后才能删除。"]],
     ["Да, отправлено", ["Yes, delivered", "是，已送达"]],
     ["Убрать завершённые", ["Clear completed", "清除已完成"]],
     ["Передачи продолжаются после закрытия вкладки.", ["Transfers continue when you close this tab.", "关闭标签页后传输仍会继续。"]],
@@ -1631,7 +1659,7 @@ function translationCatalog() {
     ["файлов", ["files", "个文件"]],
     ["Свободно на Mac ·", ["Free on Mac ·", "Mac 可用空间 ·"]],
     ["Вся группа на Mac не поместится.", ["The whole batch will not fit on this Mac.", "此 Mac 无法容纳整批文件。"]],
-    ["Если места для следующей записи не хватит, DJI предложит удалить с Mac уже отправленные копии из этой очереди. Каждый раз потребуется подтверждение. Оригиналы на карте сохранятся.", ["If space runs low, DJI will offer to remove already sent Mac copies from this queue. Each removal requires your confirmation. Card originals stay in place.", "空间不足时，DJI 会建议从 Mac 移除本队列中已发送的副本。每次删除都需要确认。卡上的原件将保留。"]],
+    ["Если места не хватит, с Mac можно будет удалить только сверенные копии из этой очереди. Каждый раз потребуется подтверждение. Оригиналы на карте сохранятся.", ["If space runs low, only checked Mac copies in this queue are eligible for removal. Each removal requires your confirmation. Card originals stay in place.", "空间不足时，只能从 Mac 移除本队列中已核对的副本。每次删除都需要确认。卡上的原件将保留。"]],
     ["На всю группу с временными файлами места не хватит. Можно подобрать часть записей.", ["The full batch and temporary files exceed available space. Select a smaller batch.", "整批文件及临时文件超出可用空间，请选择较小的批次。"]],
     ["Или отправить через Mac только то, чего ещё нет в Telegram.", ["You can also send only missing Telegram files via your Mac.", "也可以通过 Mac 只发送 Telegram 中缺少的文件。"]],
     ["Подобрать группу", ["Fit to free space", "按可用空间选择"]],

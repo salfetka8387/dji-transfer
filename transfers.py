@@ -25,6 +25,7 @@ from storage import (
     key,
     load,
     need,
+    receipt_checked,
     save,
     sig,
 )
@@ -607,10 +608,20 @@ class Engine:
                 self.lib.scan()
 
     def deletion(self, ids, locations):
+        receipts = []
+        expected = []
+        for ident in dict.fromkeys(ids):
+            row = self.lib.rows.get(ident)
+            need(row and not row.get("conflict"), "Список изменился или есть конфликт имён")
+            files = row["files"]
+            need(files and all(receipt_checked(fs) for fs in files.values()),
+                 "Удаление недоступно. Сначала заверши сверку всех выбранных файлов с «Избранным».")
+            receipts.extend((ident, n, fs["tg"]) for n, fs in sorted(files.items()))
+        need(receipts, "В выбранных местах нет этих файлов")
         if "staged" in locations:
             from live_progress import staged_removal
             need(list(locations) == ["staged"], "Выбери одно хранилище")
-            return staged_removal(self,ids)
+            return (*staged_removal(self,ids), key(receipts), expected)
         busy = {e[0] for j in self.jobs if j["state"] not in ("done","cancelled")
                 for i,e in enumerate(j.get("entries",[])) if i not in j.get("done",[])}
         need(not busy.intersection(ids),"Некоторые файлы уже в очереди")
@@ -632,6 +643,9 @@ class Engine:
                     else:
                         need(l in ["mac", "work", "export"] or l in self.lib.drives, "Носитель отключён")
                         check(f)
+                        if fs["tg"].get("sha"):
+                            need(f["size"] == fs["tg"]["size"], "Другая копия отличается. Удаление остановлено.")
+                            expected.append((f, fs["tg"]["sha"]))
                     targets.append([l, f])
                     detail.append(
                         dict(
@@ -670,16 +684,16 @@ class Engine:
                 else:
                     last.append(n)
         need(targets, "В выбранных местах нет этих файлов")
-        return targets, last, detail, witnesses
+        return targets, last, detail, witnesses, key(receipts), expected
 
     def plan(self, ids, locations):
         with self.lock, self.lib.lock:
             need(not self.deleting and not self.active, "Дождись остановки передачи")
-            targets, last, detail, witnesses = self.deletion(ids, locations)
+            targets, last, detail, witnesses, receipt, _ = self.deletion(ids, locations)
             now = time.monotonic()
             self.tokens = {k: v for k, v in self.tokens.items() if v[0] > now}
             token = secrets.token_urlsafe()
-            self.tokens[token] = (now + 300, ids, locations, key([targets, last, witnesses]))
+            self.tokens[token] = (now + 300, list(ids), list(locations), key([targets, last, witnesses, receipt]))
             return dict(token=token, last=last, detail=detail)
 
     def delete(self, token, answer):
@@ -691,17 +705,26 @@ class Engine:
         try:
             self.lib.scan()
             with self.lib.lock:
-                targets, last, detail, witnesses = self.deletion(ticket[1], ticket[2])
-                need(key([targets, last, witnesses]) == ticket[3], "Копии изменились. Подтверди заново.")
+                targets, last, detail, witnesses, receipt, expected = self.deletion(ticket[1], ticket[2])
+                need(key([targets, last, witnesses, receipt]) == ticket[3], "Копии изменились. Подтверди заново.")
             need(answer == ("УДАЛИТЬ" if last else "ok"), "Нужно дополнительное подтверждение")
 
             if ticket[2] == ["staged"]:
                 remove_staging(targets)
                 return
 
-            def proof(f):
-                return digest(check(f), lambda *x: None) if f.get("path") else f["sha"]
+            hashes = {}
 
+            def proof(f):
+                if not f.get("path"):
+                    return f["sha"]
+                path = check(f)
+                if path not in hashes:
+                    hashes[path] = digest(path, lambda *x: None)
+                return hashes[path]
+
+            for f, sha in expected:
+                need(proof(f) == sha, "Другая копия отличается. Удаление остановлено.")
             for a, b in witnesses:
                 need(proof(a) == proof(b), "Другая копия отличается. Удаление остановлено.")
             docs = [p for l, f in targets if l == "tg" for p in f["parts"]]

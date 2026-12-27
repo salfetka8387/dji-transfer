@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 import desktop
 from desktop import Waiting
-from storage import need, check, folder, key, sig, SIDES
+from storage import need, check, folder, key, sig, receipt_checked, SIDES
 from cloud import split_zip, volume_bytes
 
 LIMIT = 3_800_000_000
@@ -84,20 +84,13 @@ def batch_space(engine, entries, action, limit, j):
 def safe_claim(engine, j, ident):
     created = j.get("createdFiles", {}).get(ident, {})
     row = engine.lib.rows.get(ident)
-    if not created or not row:
+    if not created or not row or row.get("conflict") or not all(receipt_checked(fs) for fs in row["files"].values()):
         return False
     mac = {n: v["mac"] for n, v in row["files"].items() if "mac" in v}
     if not mac or any(n not in created or key(f) != created[n] for n, f in mac.items()):
         return False
     for n, f in mac.items():
         tg = row["files"][n].get("tg", {})
-        if not tg.get("complete"):
-            return False
-        if not tg.get("verified") and not (
-            tg.get("parts")
-            and all(d.get("desktopVerified") or d.get("desktopConfirmed") for d in tg["parts"])
-        ):
-            return False
         # In desktop mode also require a connected camera. The normal deletion path
         # verifies its full contents again before unlinking the managed Mac copy.
         if not tg.get("verified") and not any(l in row["files"][n] for l in engine.lib.drives):

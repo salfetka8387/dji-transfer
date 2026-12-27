@@ -1,4 +1,5 @@
 """Offline checks for demo isolation, translated labels and volume boundaries."""
+import ast
 import http.client
 import json
 from http.server import ThreadingHTTPServer
@@ -23,9 +24,22 @@ class InterfaceTests(unittest.TestCase):
             self.assertTrue(key.strip())
             self.assertEqual(len(translations), 2)
             self.assertTrue(all(label.strip() for label in translations))
+            for label in translations:
+                self.assertNotRegex(label, r"[А-Яа-яЁё]")
         self.assertEqual(catalog["УДАЛИТЬ"], ["DELETE", "删除"])
         labels = re.findall(r"(?<![\w.])t\('([^']*)'\)", source)
         self.assertFalse(set(labels).difference(catalog))
+        # Server-side prompts and errors must appear in the same catalog.
+        for file in manage.RUNTIME:
+            if not file.endswith(".py"):
+                continue
+            tree = ast.parse((demo.WEB.parent / file).read_text())
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Constant) or not isinstance(node.value,str):
+                    continue
+                text = node.value.strip()
+                if text != "с." and re.search(r"[а-яё]",text,re.I):
+                    self.assertIn(text, catalog, f"{file} line {node.lineno}")
         for asset in re.findall('src="/(.*?)"', (demo.WEB / "index.html").read_text()):
             self.assertIn("web/" + asset, manage.RUNTIME)
 

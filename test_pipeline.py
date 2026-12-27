@@ -90,6 +90,23 @@ class PipelineTests(unittest.TestCase):
             pipeline.handoff(self.e, {}, [{"record":"a"}, {"record":"b"}])
         self.assertFalse(self.batches)
 
+    def independent_receipt(self):
+        for path in self.batches[-1]:
+            shutil.copyfile(path, self.inbox / path.name)
+        self.e.control(self.job["id"], "resume")
+
+    def test_confirmation_alone_cannot_enable_space_cleanup(self):
+        j = self.add("archive", self.first, self.make(2))
+        self.run_worker("send")
+        self.ack()
+        with patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(0, 0, pipeline.RESERVE)):
+            self.run_worker("space")
+        self.assertFalse(j["wait"]["cleanup"])
+        with self.assertRaises(ValueError):
+            pipeline.confirm_cleanup(self.e, j["id"])
+        with self.assertRaisesRegex(ValueError, "сверку"):
+            self.e.plan([self.first], ["mac"])
+
     def test_confirm_then_free_space_without_touching_camera(self):
         second = self.make(2)
         j = self.add("archive", self.first, second)
@@ -102,7 +119,7 @@ class PipelineTests(unittest.TestCase):
         self.e = Engine(self.lib)
         self.job = j = self.e.jobs[-1]
         self.assertEqual(j["state"], "waiting")
-        self.ack()
+        self.independent_receipt()
         with patch.object(
             shutil, "disk_usage", return_value=shutil._ntuple_diskusage(0, 0, pipeline.RESERVE + 100000)
         ):
@@ -114,7 +131,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len([p for p in self.lib.root.rglob("*") if p.is_file()]), 2)
         self.assertEqual(len(self.batches), 1)
         self.assertEqual(
-            next(r["states"]["tg"] for r in self.lib.view()["items"] if r["id"] == self.first), "confirmed"
+            next(r["states"]["tg"] for r in self.lib.view()["items"] if r["id"] == self.first), "verified"
         )
         self.e.delete(ticket["token"], "ok")
         self.assertEqual(len([p for p in self.lib.root.rglob("*") if p.is_file()]), 0)
@@ -228,7 +245,7 @@ class PipelineTests(unittest.TestCase):
         second = self.make(2)
         j = self.add("archive", self.first, second)
         self.run_worker("send")
-        self.ack()
+        self.independent_receipt()
         with patch.object(
             shutil, "disk_usage", return_value=shutil._ntuple_diskusage(0, 0, pipeline.RESERVE + 100000)
         ):
