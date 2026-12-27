@@ -1,4 +1,4 @@
-"""Generate notes for the precise revision that passed both macOS jobs."""
+"""Generate notes for the precise revision that passed both macOS test runs."""
 from pathlib import Path
 import sys
 tag, sha = sys.argv[1:]

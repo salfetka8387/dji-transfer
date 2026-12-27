@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 from collections import deque
-from storage import BASE, save
+from storage import BASE, save, sig
 
 
 def read(p):
@@ -81,6 +81,7 @@ class Tracker:
         byfile = {n: [] for n in sizes}
         manifest = {}
         aliases = {}
+        stamps = {}
         for b in session['batches']:
             if not any(original(n) in selected for n in b['names']):
                 continue
@@ -94,6 +95,7 @@ class Tracker:
                 n = r['name']
                 if n in manifest or Path(n).name != n:
                     raise ValueError('Duplicate document')
+                stamps[n] = r['stamp'][:4]
                 manifest[n] = (str(root / label / n), r['stamp'][2])
                 if r.get('group') and Path(r['group']).name == r['group']:
                     aliases[n] = str(root / r['group'] / n)
@@ -177,6 +179,21 @@ class Tracker:
             speed, avg = self.rates[key].update(now, value)
             result[key] = dict(at=value, left=total-value, speed=speed if active and value < total else 0,
                                eta=round((total-value)/avg) if active and avg and value < total else None)
+        # Availability is a point-in-time observation. A prepared volume may
+        # already have been reclaimed, and two staging paths can be hard links.
+        def on_disk(name):
+            for candidate in (manifest[name][0], aliases.get(name)):
+                if not candidate:
+                    continue
+                try:
+                    if sig(Path(candidate))[:4] == stamps[name]:
+                        return True
+                except (OSError, ValueError):
+                    continue
+            return False
+
+        local = {f: ('raw' if byfile[f] == [f] else 'zip')
+                 for f in complete if all(on_disk(n) for n in byfile[f])}
         # Expose the per-record status without changing the library's verified locations.
         records = {}
         for ident in ids:
@@ -189,6 +206,8 @@ class Tracker:
                      else 'queued' if docs else 'staged' if ready else 'copying' if reading in members else 'planned')
             records[ident] = dict(state=state, sent=sent, docs=len(docs),
                                   at=sum(passed[n] for n in docs), size=sum(sizes[f] for f in members),
+                                  localFiles={f:local[f] for f in members if f in local},
+                                  receivedFiles=[f for f in members if f in done],
                                   confirmed=sum(n in received for n in docs))
         result['records'] = records
         result['sent'] = sum(r['sent'] for r in records.values())

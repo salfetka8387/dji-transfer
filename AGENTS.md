@@ -17,6 +17,7 @@ python3 -m venv .venv
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -B scripts/check_release.py
 node --check web/app.js
+node --test scripts/test_*.cjs
 .venv/bin/python demo.py
 ```
 
@@ -33,4 +34,8 @@ Use the demo on port 17847 for UI work. It is read-only. Review the day cards, r
 
 ## Shipping
 
-Update the first entry in [CHANGELOG.md](CHANGELOG.md) with user-visible changes and any migration notes. Review staged paths and content. Push only when authorized. Prefer a PR against `main`. Each passing push to main gets a release via Actions. Never recycle a tag, overwrite a release or rewrite shared history. Check the workflow and public release before reporting a version as available. Record tests, limitations, the changed files and rollback instructions in the handoff.
+Write an automated regression test for every fix and cover new behavior before release. Keep each shipped change traceable to a new numbered release. Update the first entry in [CHANGELOG.md](CHANGELOG.md) with user-visible changes and any migration notes. Review staged paths and content. Push only when authorized. Prefer a PR against `main`. Each passing push to main gets a release via Actions. Never recycle a tag, overwrite a release or rewrite shared history. Check the workflow and public release before reporting a version as available. Record tests, limitations, the changed files and rollback instructions in the handoff.
+
+### Shipping changes for the maintainer
+
+For every maintainer-authorized DJI Transfer fix or feature, ship source, documentation, tests, required public assets and changelog together. Make a new commit for each release and publish the reviewed changes to this project's GitHub repository. Keep Git as the source of truth across Macs. For contributions use a pull request. For maintainer work with direct publishing authorization, use a fast-forward push to main or an authenticated GitHub integration with an expected parent. Confirm that the remote tree matches the tested checkout, the workflow passes and the release tag resolves to the exact commit before calling the release available. If blocked, report the commit and pending check. Never publish private runtime data, test captures from a real library or unrelated workspace files.

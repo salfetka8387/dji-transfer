@@ -1,5 +1,11 @@
 # Release notes
 
+## File counts on every day · 0.1
+
+- See exact file counts on the camera card, Mac and Telegram, including zeroes. A clip and its LRF count as two files and one recording.
+- See how many Mac files are temporary. A full set of ZIP volumes counts as one source. A missing part, an alias or a file still being sent cannot inflate the total.
+- Read delivery counts while a transfer is running. A cached list and an offline card carry separate labels.
+
 ## Three interface languages · 0.1
 
 - Switch between Russian, English and Simplified Chinese in the top bar. Your browser remembers the selection.

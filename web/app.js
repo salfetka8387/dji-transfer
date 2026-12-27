@@ -278,23 +278,52 @@ function groupSize(rows) {
       ? ''
       : bytes(sum(rows))
 }
+// A file is counted once per location even if it has multiple ZIP parts or
+// hard links. A read offset is never evidence of receipt or local presence.
+function dayCounts(rows, jobs, drives) {
+  const c = {total:0, sd:0, mac:0, tg:0, temp:0, zip:0, offline:0, cached:0}
+  for (const row of rows) {
+    const current = jobs.find(j => !j.live?.stale && j.live?.records?.[row.id])?.live.records[row.id]
+    for (const f of row.details) {
+      c.total++
+      const cards = f.places.filter(k => k.startsWith('sd'))
+      if (cards.some(k => Object.hasOwn(drives,k) && row.states[k] !== 'offline')) c.sd++
+      else if (cards.length) c.offline++
+      if (f.places.some(k => k === 'mac' || k === 'work')) c.mac++
+      else if (['raw','zip'].includes(current?.localFiles?.[f.name])) {
+        c.mac++
+        c.temp++
+        if (current.localFiles[f.name] === 'zip') c.zip++
+      }
+      if (current?.state === 'received' || current?.receivedFiles?.includes(f.name)) c.tg++
+      else if (f.remoteComplete) {
+        if (row.states.tg === 'cached') c.cached++
+        else c.tg++
+      }
+    }
+  }
+  return c
+}
+
+function locationStrip(rows) {
+  const c = dayCounts(rows, state.jobs, state.drives)
+  const columns = [['sd',t('Карта')],['mac','Mac'],['tg','Telegram']]
+  const notes = []
+  if (c.temp) notes.push(t('Временно на Mac') + ' · ' + c.temp + (c.zip ? ' (' + c.zip + ' ' + t('в ZIP') + ')' : ''))
+  if (c.cached) notes.push(t('Список Telegram') + ' · ' + c.cached)
+  if (c.offline) notes.push(t('Карта отключена') + ' · ' + c.offline)
+  return `<div class="day-files"><span>${t('Файлы')}</span><span>${groupSize(rows)}</span></div>
+    <div class="locations">${columns.map(([key,name]) =>
+      `<span class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
+        <span>${icon(key)}${name}</span><b>${c[key]}<small>/${c.total}</small></b>
+      </span>`).join('')}</div>${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
+}
+
 function folders() {
   return `<div class="folders">${days
     .map((d, i) => {
       const rows = scope.filter((r) => r.day === d)
-      const counts = [
-        ['mac', (r) => r.states.mac === 'yes' || r.states.work === 'yes'],
-        ['sd', (r) => Object.keys(r.states).some((k) => k.startsWith('sd') && r.states[k] === 'yes')],
-
-      ]
-        .map(([g, fn]) => {
-          let n = rows.filter(fn).length
-          return n
-            ? `<span class="storageIcon ${n === rows.length ? 'tone' : ''}" title="${g === 'mac' ? 'Mac' : g === 'sd' ? t('Карта') : 'Telegram'}">${icon(g)}${n === rows.length ? icon('check') : n + '/' + rows.length}</span>`
-            : ''
-        })
-        .join('')
-      return `<button data-act="day" data-v="${d}" class="folder ${d === day ? 'chosen' : ''}"><div class="line">${art(i)}<div><strong>${dayName(i + 1)}</strong><div class="meta">${date(d)}</div></div>${icon('next', 'right')}</div><div class="line foot">${counts}<b>${groupSize(rows)}</b></div>${dayTransfer(d, rows)}</button>`
+      return `<button data-act="day" data-v="${d}" class="folder ${d === day ? 'chosen' : ''}"><div class="line">${art(i)}<div><strong>${dayName(i + 1)}</strong><div class="meta">${date(d)}</div></div>${icon('next', 'right')}</div>${locationStrip(rows)}${dayTransfer(d, rows)}</button>`
     })
     .join('')}</div>`
 }
@@ -323,10 +352,16 @@ function destination(r, action, status) {
       ? t('Текущее вложение ·') + ' ' + session.sending : t('Показать ход загрузки'))
   }
   const mac = action === 'onmac'
+  if (mac && !status) {
+    const saved = state.jobs.find(j=>!j.live?.stale && j.live?.records?.[r.id])?.live.records[r.id]?.localFiles
+    const count = r.details.filter(f=>saved?.[f.name]).length
+    if (count) return btn('rowmac', t('Временно') + ' ' + count + '/' + r.details.length, 'mac','quick',r.id,
+      t('Файлы для отправки на Mac. Нажми, чтобы сохранить постоянную копию'))
+  }
   if (mac && !status && liveRow(r)) {
     const phase = liveRow(r).records[r.id].state
     if (phase === 'copying') return btn('queue',t('Копируется'),'copy','quick')
-    if (['queued','staged','sending'].includes(phase))
+    if (phase === 'staged' || (!liveRow(r).records[r.id].localFiles && ['queued','sending'].includes(phase)))
       return btn('rowmac',t('Временно'),'mac','quick',r.id,t('Файлы для отправки на Mac. Нажми, чтобы сохранить постоянную копию'))
   }
   if (!eligible(r, action))
@@ -1272,6 +1307,9 @@ function translationCatalog() {
     ["Изменить путешествие", ["Edit trip", "编辑旅行"]],
     ["Нет материалов", ["No media", "暂无素材"]],
     ["Результаты поиска", ["Search results", "搜索结果"]],
+    ["Временно на Mac", ["Temporary on Mac", "Mac 临时文件"]],
+    ["в ZIP", ["in ZIP", "个已打包"]],
+    ["Карта отключена", ["Card offline", "存储卡未连接"]],
     ["Файлы", ["Files", "文件"]],
     ["Все дни", ["All days", "全部日期"]],
     ["Все", ["All", "全部"]],

@@ -5,8 +5,8 @@
 | Event | Result |
 | --- | --- |
 | Push any branch | The commit SHA identifies the exact source. A numbered Actions run checks it. |
-| Pull request | Two macOS test jobs check offline behavior. No release is published. |
-| Push to main, both jobs pass | The release job targets the tested commit with a new `v0.1.N` tag and release notes. |
+| Pull request | Two Python versions on macOS check offline behavior. No release is published. |
+| Push to main, both checks pass | The release job targets the tested commit with a new `v0.1.N` tag and release notes. |
 | Test failure | The revision remains in Git. Installed clients keep their existing version. |
 | Manual check | Runs the checks without publishing a build. |
 
@@ -46,6 +46,6 @@ The installer resolves a versioned tag, compares its commit ID with the fetched 
 1. Identify the last working tag and the first bad commit. Reproduce with generated data.
 2. Make a repair branch from main. Revert the offending change or submit a patch, including a regression test.
 3. Update the changelog, review the diff and merge through a pull request.
-4. Confirm both macOS jobs and the release page. Clients can now update to a higher version.
+4. Confirm both macOS test runs and the release page. Clients can now update to a higher version.
 
 Keep the local catalog backed up separately. Switching code cannot reconstruct missing media or roll back remote changes. Never remove a release directory while it is active, referenced by the previous pointer or running a transfer.

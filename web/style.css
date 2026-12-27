@@ -1103,3 +1103,27 @@ aside .versions:hover{background:#e0eaf9;color:#0266cd}
 #language:focus-visible{outline:2px solid #1683f2;outline-offset:2px}
 @media(max-width:980px){header .search{min-width:90px;max-width:155px}.crumb{min-width:0}#language{max-width:90px}}
 @media(max-width:700px){header{gap:4px}#crumb{display:none}#language{max-width:85px}}
+.day-files,.temp-files{font-size:11px;color:#55647a;line-height:1.35}
+.day-files{display:flex;justify-content:space-between;margin:13px 0 6px;font-weight:550}
+.locations{display:grid;grid-template-columns:1fr .95fr 1.27fr;background:#f3f6fa;border-radius:10px;padding:7px 0;width:100%}
+.folder.chosen .locations{background:#e4efff}
+.location-count{display:flex;flex-direction:column;align-items:center;gap:4px;color:#66748b;line-height:1.25}
+.location-count+.location-count{border-left:1px solid #8798ac30}
+.location-count>span{display:flex;align-items:center;gap:3px;font-size:11px;font-weight:520}
+.location-count svg{width:13px;height:13px;flex-shrink:0}
+.location-count b{font-size:15px;font-weight:650;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.location-count small{font-size:12px;color:#56667d;font-weight:450}
+.location-count.present b{color:#162e4d}
+.location-count.present svg{color:#0071dd}
+.temp-files{margin-top:6px;text-align:center}
+.folder .day-status{margin-top:auto}
+.folder .day-status{border-top:0;padding-top:11px}
+@media(max-width:1260px) and (min-width:1100px){.location-count>span{font-size:10px;gap:2px}.location-count svg{width:11px;height:11px}}
+.folder{container-type:inline-size}
+@container(max-width:192px){
+ .locations{grid-template-columns:1fr;gap:5px;padding:8px}
+ .location-count{flex-direction:row;justify-content:space-between;gap:3px}
+ .location-count+.location-count{border:0}
+ .location-count b{font-size:13px}
+ .location-count small{font-size:11px}
+}

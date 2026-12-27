@@ -17,6 +17,7 @@ python3 -m venv .venv
 .venv/bin/python -B -m unittest discover -v
 .venv/bin/python -B scripts/check_release.py
 node --check web/app.js
+node --test scripts/test_*.cjs
 .venv/bin/python demo.py
 ```
 

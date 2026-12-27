@@ -100,3 +100,38 @@ class LiveTest(TestCase):
             s['confirmed']=cfg['names']
             d=t.snapshot(s,{}, {},1020)
             self.assertEqual((d['sent'],d['delivered'],d['telegram']['left']),(4,4,0))
+
+    def test_staging_locations_and_partial_receipts(self):
+        """Count member files, not hardlinks or individual volumes."""
+        from storage import sig
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            movie, lrf = 'A.OSV', 'A.LRF'
+            names = [lrf, movie+'.zip.001', movie+'.zip.002']
+            cfg = dict(job='test', names=[movie,lrf], initial=[movie,lrf],
+                       order=[], stage={}, parts={movie:2,lrf:1})
+            session = dict(job='test', status='active', entries=[
+                dict(n=movie,size=10,day='01',record='a'),
+                dict(n=lrf,size=2,day='01',record='a')],
+                batches=[dict(group='send1',names=names)], confirmed=names[:2])
+            a,b = root/'send1',root/'pair1'
+            a.mkdir()
+            b.mkdir()
+            for name,size in zip(names,[2,6,5]):
+                (a/name).write_bytes(b'x'*size)
+                os.link(a/name,b/name)
+            save(root/'send1.json',[dict(name=n,group='pair1',stamp=sig(a/n)) for n in names])
+            tracker = Tracker(root,cfg)
+            def view():
+                return tracker.snapshot(session,{}, {},1)['records']['a']
+            self.assertEqual(view()['localFiles'],{movie:'zip',lrf:'raw'})
+            self.assertEqual(view()['receivedFiles'],[lrf])
+            (a/names[-1]).unlink()
+            self.assertEqual(view()['localFiles'][movie],'zip')
+            (b/names[-1]).write_bytes(b'truncated')
+            self.assertEqual(view()['localFiles'],{lrf:'raw'})
+            session.update(confirmed=names,status='done')
+            self.assertEqual(set(view()['receivedFiles']),{movie,lrf})
+            (a/lrf).unlink()
+            (b/lrf).unlink()
+            self.assertFalse(view()['localFiles'])

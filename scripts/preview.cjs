@@ -19,6 +19,14 @@ const assert = require('node:assert/strict')
       }
       await page.locator('tbody tr').first().waitFor({timeout:90000})
       assert.match(await page.locator('.folder.chosen').innerText(),expected[code])
+      assert.deepEqual(await page.locator('.folder.chosen .location-count b').allTextContents(),['12/12','6/12','4/12'])
+      assert.equal(await page.locator('.location-count').count(),12)
+      for (const width of [700,990,1100,1240,1440]) {
+        await page.setViewportSize({width,height:990})
+        await page.waitForTimeout(300)
+        assert.deepEqual(await page.locator('.location-count,.locations').evaluateAll(elements=>
+          elements.filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[innerWidth,e.clientWidth,e.scrollWidth,e.textContent.trim().slice(0,16)])),[])
+      }
       const inspect=async(selector)=>{
         const content=await page.locator(selector).innerText()
         assert(!content.includes('${t('))

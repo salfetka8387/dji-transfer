@@ -20,6 +20,8 @@ Built for macOS. Choose **English, 简体中文 or Русский** in the upper
 
 ![A sample trip showing four days, the two transfer stages and the location of each recording](assets/library.png)
 
+**Reading a day card** · Each location shows files present out of all original files. One video and its LRF count as two files and one recording. Temporary Mac files have a separate note. A complete set of ZIP parts counts once. The progress bar below counts bytes in transit and shows checked recordings separately.
+
 *North Coast is a generated example. The read-only demo below uses the same front end as the installed library.*
 
 | On a shoot | What you can do |
