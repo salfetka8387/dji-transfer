@@ -5,12 +5,14 @@
 | Event | Result |
 | --- | --- |
 | Push any branch | The commit SHA identifies the exact source. A numbered Actions run checks it. |
-| Pull request | Two Python versions on macOS check offline behavior. No release is published. |
-| Push to main, both checks pass | The release job targets the tested commit with a new `v0.1.N` tag and release notes. |
+| Pull request | Two Python versions on macOS check offline behavior. Chrome restores a synthetic day. No release is published. |
+| Push to main, all checks pass | The release job targets the tested commit with a new `v0.1.N` tag and release notes. |
 | Test failure | The revision remains in Git. Installed clients keep their existing version. |
 | Manual check | Runs the checks without publishing a build. |
 
 The current series uses the workflow run number as the patch number. Gaps are intentional. During a major or minor upgrade, raise the prefix in the workflow, keep the previous tags in place and document state compatibility. Re-running a successful job checks the existing target. It never moves a tag.
+
+The first attempt runs on macOS 15. If the macOS job expires in the runner queue, choose **Re-run failed jobs** in Actions. A retry uses macOS 26 for the same revision and keeps the same build number. Both images run the full test suite. The end-to-end test uses a disposable folder, a loopback server and Chrome with a fresh profile.
 
 - [All releases](https://github.com/salfetka8387/dji-transfer/releases)
 - [Build results](https://github.com/salfetka8387/dji-transfer/actions/workflows/release.yml)

@@ -1,5 +1,11 @@
 # Release notes
 
+## Check day recovery in every build · 0.1
+
+- Use **Download day** below the Telegram count to restore recordings and sidecars to `~/Downloads/DJI/YYYY-MM-DD/`. The queue lists missing attachments and extracts complete recordings in any order.
+- Check the storage counts and Saved Messages verification before choosing a removal. The final confirmation applies to the selected location only.
+- Exercise the whole restore flow and last-copy protection in Chrome before publishing each release. Retrying a stalled macOS check now selects a different runner image.
+
 ## Restore recordings as they arrive · 0.1
 
 - Choose **Download day** directly below the Telegram count. Restore originals and sidecars to `~/Downloads/DJI/YYYY-MM-DD/` with automatic split ZIP extraction.

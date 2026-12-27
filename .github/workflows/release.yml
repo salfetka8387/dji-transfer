@@ -12,7 +12,8 @@ permissions:
 jobs:
   mac:
     name: macOS / Python 3.11 and 3.12
-    runs-on: macos-latest
+    # Retrying a queued or failed run switches macOS images without changing the commit.
+    runs-on: ${{ github.run_attempt == '1' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +41,10 @@ jobs:
           python -m pip install -r requirements.txt
           python -B -m unittest discover -v
           python -B scripts/check_release.py
+      - name: Restore a synthetic day in Chrome and exercise removal safeguards
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browsercheck" --no-save --no-audit --no-fund --ignore-scripts playwright@1.62.1
+          NODE_PATH="$RUNNER_TEMP/browsercheck/node_modules" python -B scripts/check_day.py
       - name: Record build identity
         run: echo "Build v0.1.$GITHUB_RUN_NUMBER from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
 
