@@ -32,7 +32,11 @@ assert.notEqual(new URL(origin).port,'17846')
       assert.equal(await page.locator('#language').evaluate(e=>getComputedStyle(e).appearance),'none')
       for (const width of [390,700,980,990,1024,1100,1240,1440]) {
         await page.setViewportSize({width,height:990})
-        await page.waitForTimeout(300)
+        // The media-query change event can land after a resize on a busy runner.
+        await page.waitForFunction(w => innerWidth === w &&
+          (document.querySelector('aside').getClientRects().length > 0) === (w > 990),
+          width, {timeout:10000})
+        await page.evaluate(() => document.fonts.ready.then(() => true))
         assert.equal(await page.locator('aside').isVisible(),width>990)
         assert.deepEqual(await page.locator('.folder,.folders,.location-count,.locations,.receipt-row,header').evaluateAll(elements=>
           elements.filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[innerWidth,e.clientWidth,e.scrollWidth,e.textContent.trim().slice(0,16)])),[])

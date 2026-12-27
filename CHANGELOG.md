@@ -6,6 +6,7 @@
 - Choose **Delete** and **Confirm deletion**. The app validates saved receipts and file identity without reading videos again. A changed file or missing proof locks removal.
 - Follow the file count, percentage and final result above the dashboard. Close the browser window and return to the same operation. A stopped service never replays a destructive request.
 - Existing completed transfer journals can supply exact card snapshots. Keep private catalogs on the original Mac.
+- Verify the sidebar at eight window sizes in each language after the browser applies the new layout.
 
 ## One unit for delivery and verification · 0.1
 
