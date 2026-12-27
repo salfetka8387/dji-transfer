@@ -30,8 +30,11 @@ class PipelineTests(unittest.TestCase):
         self.e = Engine(self.lib)
         self.batches = []
         for t in (
+            patch.object(desktop, "DOWNLOADS", root / "download-root"),
             patch.object(desktop, "INBOX", self.inbox),
             patch.object(desktop, "FALLBACK", root / "other"),
+            # check_day.py also starts the background transfer meter.
+            patch("live_progress.offsets", return_value={}),
             patch.object(
                 desktop, "request_send", side_effect=lambda paths: self.batches.append(list(paths))
             ),
@@ -69,6 +72,18 @@ class PipelineTests(unittest.TestCase):
     def ack(self):
         j = self.job
         self.e.control(j["id"], "ack", j["wait"]["packet"])
+
+    def test_fixture_isolates_download_search_and_telegram_progress(self):
+        # Record every attempted path without touching it, even if isolation regresses.
+        with patch.object(desktop, "sig", side_effect=FileNotFoundError) as probe:
+            self.assertIsNone(desktop.local_part(dict(name="sample.MP4", size=1)))
+        parents = {call.args[0].parent for call in probe.call_args_list}
+        self.assertTrue(all(p.is_relative_to(self.root) for p in parents))
+        self.assertEqual(parents, {self.inbox, self.root / "other", self.root / "download-root"})
+
+        from live_progress import offsets
+        with patch("live_progress.subprocess.run", side_effect=AssertionError("live process query")):
+            self.assertEqual(offsets(), {})
 
     def test_album_per_recording(self):
         second = self.make(2)

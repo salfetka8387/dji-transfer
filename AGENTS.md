@@ -1,29 +1,34 @@
-# Codex guide · DJI Transfer
+# DJI Transfer · start here
 
-The dashboard runs on the user's Mac. Work on the checkout, keep live state private and test with generated media. Read the user's current request first. Respond in their language. Maintain the UI, README, changelog and GitHub release notes in English, Russian and Simplified Chinese. Keep the three editions in sync in the same commit. Use English for internal engineering guides and issue descriptions. Add UI labels to the translation catalog in web/app.js and check all three languages in the synthetic demo.
+This repository contains a macOS app for camera footage. It groups originals and LRF sidecars by shooting day, copies and verifies them, hands off albums to Telegram Desktop or the optional API, and restores split archives. A local Python service owns the queue. A browser shows the dashboard. Reply in the user's language.
 
 ## First session on another Mac
 
-1. Read [setup](docs/SETUP.md), [the workflow](docs/WORKFLOW.md) and [the release policy](docs/VERSIONS.md). Confirm the expected origin, working tree and installed version. Keep uncommitted changes.
-2. For installation, use `python3 manage.py list`, `python3 manage.py install` and `open "$HOME/Applications/DJI Transfer.app"`. Verify `curl --fail http://127.0.0.1:17846/health` and inspect the dashboard. Installation does not authorize an upload, sync or removal.
-3. For development use a separate branch, project-local virtual environment and synthetic demo. Update from the current main branch before starting a new feature. Never overwrite someone else's in-progress branch.
-4. Make sure the user understands that the two machines have independent catalogs. Use a separate Telegram login on each Mac. Do not copy sign-in data or publish a catalog.
+Assume no chat history and no shared installation. The canonical repository is [salfetka8387/dji-transfer](https://github.com/salfetka8387/dji-transfer). Use this checkout as the project root. A GitHub-only session can read and change code. App installation, launch and macOS checks require a local session on the intended Mac.
+
+1. Read the request. Access alone authorizes orientation. Leave the app, accounts, media and remotes untouched unless the user requests work on them. For orientation summarize the current project, the last release and what this Mac needs.
+2. Inspect `git status -sb`, `git log -3 --oneline --decorate` and the latest [changelog](CHANGELOG.md). Verify the origin privately. Preserve all uncommitted changes, worktrees and local branches. Never print a credential-bearing URL. Fetch `git fetch origin main --tags` from the expected repository when starting authorized development or preparing a release installation. Keep the checkout revision, published tag and installed version distinct.
+3. Pick the path below. Read the linked guide for that task before acting. Avoid hardcoded usernames, install versions, previous chat assumptions and machine-specific tool locations.
+
+| User's goal | What to do |
+| --- | --- |
+| Install on a new Mac | Read [setup](docs/SETUP.md) ([Русский](docs/SETUP.ru.md) · [简体中文](docs/SETUP.zh-CN.md)). Run `python3 -B scripts/doctor.py --online`. For a fresh Mac, use the exact versioned commands it prints. Verify the tag, commit, local health and sidebar. Never use the development entry point to install. |
+| Inspect or update an existing app | Start with `python3 -B scripts/doctor.py`. Check [existing installations](docs/SETUP.md#existing-installations) and [recovery](docs/VERSIONS.md). Keep the rollback target and wait for idle work. Opening a stopped app can resume previous jobs. Never kill the service to force an update. |
+| Explain a transfer or restore | Read [the field guide](docs/WORKFLOW.md). Establish the source, selection, destination, remaining space and verification method. Keep real media operations separate from setup, testing and Git work. |
+| Fix, extend or review | Read [architecture and source map](docs/ARCHITECTURE.md), [contributing](CONTRIBUTING.md) and [privacy](SECURITY.md). Start a separate branch from current `origin/main` for changes. Find the matching functions and tests, reproduce with generated data and add regression cases. |
+| Publish an authorized version | Follow [the release policy](docs/VERSIONS.md) and the checklist below. If there is no write access, preserve the work and identify the exact missing permission. |
+
+## Two Macs
+
+Git carries code, tests, documentation and release history. Each Mac owns its library, queue, credentials, verification evidence and previous build. Never copy private application state, logs or sessions between machines. Sign in separately. An API login starts an index sync. Explain private index import only when relevant. Importing a list cannot certify delivery or authorize cleanup.
 
 ## Local checks
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -B -m unittest discover -v
-.venv/bin/python -B scripts/check_release.py
-for file in web/*.js; do node --check "$file"; done
-node --test scripts/test_*.cjs
-swift saved.swift --test
-.venv/bin/python -B scripts/check_day.py
-.venv/bin/python demo.py
-```
+From the repository root on a Mac, use `python3 -B scripts/check_all.py --setup` for the first development run. This prepares the local environment and runs the suite. See [prerequisites](CONTRIBUTING.md#build-and-test). Installing the end-user app needs no development environment.
 
-Use the demo on port 17847 for UI work. It is read-only. Review the day cards, row actions, queue, narrow layout and stale states. The real port 17846 can contain sensitive data and active work. Do not run the production entry point as a test. The optional ZIP64 check needs substantial free disk space. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
+- For subsequent changes run `python3 -B scripts/check_all.py`. It runs the release checks, Python suite, JavaScript syntax and tests, Swift self-test and the full three-language Chrome rehearsal. It exits on failure.
+- Before a new release use `python3 -B scripts/check_all.py --base "$base"` with the [last published tag](docs/VERSIONS.md#prepare-a-release). Omit `--base` when verifying an already released checkout.
+- For interactive review start `.venv/bin/python -B demo.py`, inspect the read-only [synthetic dashboard](http://127.0.0.1:17847/) and stop only that process when done. Check day cards, row actions, queue and stale states. The real port 17846 can contain private data and active jobs. Never run `dji_transfer.py` or scan connected cards as a test. Use the optional ZIP64 test for multipart changes when space permits.
 
 ## Changes that deserve particular care
 
@@ -42,14 +47,16 @@ Keep day delivery and audit counters in original files, including sidecars. A ZI
 
 For Telegram Desktop, keep one recording per album. Preserve outstanding groups across restart. Test the Swift helper with --test and keep the native boundary mocked in destructive and transfer tests. Never publish a real window capture or a private index. Review the automatic receipt gate, fallback and checked handoff in all three languages. A cached index cannot authorize removal.
 
-## Shipping
+## Verification and removal
 
 Verify during transfer. Save the digest and file identity together. Never introduce a full media read into deletion. Reject changed or missing evidence. Keep removal as **Delete** followed by **Confirm deletion**. Run a confirmed removal in the local service and show its measured progress and result on the dashboard after a tab closes. Never retry an interrupted deletion automatically. Test tab closure, counters, partial failure and missing proof with generated files.
 
-### Required for every release
+## Required for every release
+
+Maintain the UI, README, setup guide, changelog and GitHub release notes in English, Russian and Simplified Chinese. Keep all affected editions in sync. Use English for internal engineering guides and issue descriptions. Add UI labels to the translation catalog in `web/app.js` and exercise all three languages.
 
 1. Start from the latest `origin/main` of `salfetka8387/dji-transfer`. Keep Git as the source of truth across Macs. Work on a separate branch, preserve unrelated work and check the remote again before publishing.
 2. Add regression tests for every fix and new behavior. For every release, including documentation and automation changes, prepend one entry to [English](CHANGELOG.md), [Русский](CHANGELOG.ru.md) and [简体中文](CHANGELOG.zh-CN.md). Use the [release format](docs/VERSIONS.md#prepare-a-release). Cover each change, limitations, migrations and rollback implications in the same order. Review translation quality manually. Update all affected README editions together.
-3. Run all local checks above and the comparison with the last published tag in the release guide. Stop on any failure. Stage explicit project paths only. Inspect `git diff --cached --check`, `git diff --cached --stat` and the full staged diff for secrets, logs, account data, media, real library captures and unrelated files.
+3. Run the full suite with the last published tag as the release base. Stop on any failure. Stage explicit project paths only. Inspect `git diff --cached --check`, `git diff --cached --stat` and the full staged diff for secrets, logs, account data, media, real library captures and unrelated files.
 4. For contributions use a pull request. For each owner-authorized release publish one focused commit with source, tests, documentation, public assets and all three changelogs. Write a short English subject and include Russian and Simplified Chinese summaries in the body. Use a fast-forward push to `main` or the GitHub integration with the expected parent. If the remote changed, integrate the new work and retest. Never force-push, rewrite shared history, move a tag or overwrite a release.
 5. Let Actions publish the numbered release. Verify the remote commit and tree against the tested checkout, both jobs, the lightweight tag and the public release text in all three languages. Report the commit, tag, links, checks, changed files, limitations and rollback path. For any delay report the exact pending or failed step. Keep installation separate and wait for an idle queue before switching builds.

@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 2026-12-28 · Codex setup on a new Mac <!-- release: codex-first-run -->
+
+- Open the project in Codex on another Mac. The English, Russian and Simplified Chinese setup guides cover first installation, existing jobs, updates and recovery.
+- Run `python3 -B scripts/doctor.py --online` to check the local setup, release tag, commit and GitHub Actions before installing.
+- Prepare the development environment and run the suite with `python3 -B scripts/check_all.py --setup`. Transfer tests now isolate the Downloads folder and Telegram progress checks.
+- The installed app and catalog format are unchanged. No migration or app update is required.
+
 ## 2026-12-28 · Faster imports and safer recovery <!-- release: resilient-transfers -->
 
 - Batch imports update each file in the catalog as it arrives. A final scan reconciles the library. Unchanged scans avoid rewriting the catalog. A failed volume probe no longer hides other cards.

@@ -51,11 +51,12 @@ The first attempt runs on macOS 15. If the macOS job expires in the runner queue
 
 Click the **DJI Transfer · v…** button near the bottom of the sidebar. Check the published version, finish pending work, then choose **Обновить** to update or **Вернуть** to switch to the previous release. An update is a user-initiated action. A developer checkout is independent of the installed build.
 
-The command-line equivalents work from a cloned checkout.
+Run the check from a cloned checkout. For [existing installations](SETUP.md#existing-installations), check pending work before restarting a stopped service. Set the shell variable `tag` to the exact published version printed by the check before running an update.
 
 ```sh
-python3 manage.py list
-python3 manage.py update
+python3 -B scripts/doctor.py --online
+# After confirming the queue is idle, use the published tag from the check.
+python3 -B manage.py update --version "${tag:?Set tag to the verified release first}"
 ```
 
 To switch back to the previous installed build, even without internet, use the following command.
@@ -64,10 +65,10 @@ To switch back to the previous installed build, even without internet, use the f
 python3 manage.py rollback
 ```
 
-For a specific release, substitute a real tag from the list. A release missing locally needs an internet connection.
+For a specific release, set `tag` to an existing verified release from the list first. A release missing locally needs an internet connection.
 
 ```sh
-python3 manage.py rollback --version v0.1.1
+python3 -B manage.py rollback --version "${tag:?Choose a verified release tag first}"
 ```
 
 The installer resolves a versioned tag, compares its commit ID with the fetched commit, copies an explicit list of runtime files, installs pinned dependencies into a separate environment and smoke-tests imports. It rechecks whether the current service can stop before switching. A startup failure triggers an attempt to restart the prior build. An installed build keeps its Python dependencies, so leave the base Python installation available.

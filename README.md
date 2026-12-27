@@ -5,7 +5,7 @@
   <a href="https://github.com/salfetka8387/dji-transfer/actions/workflows/release.yml"><img alt="macOS checks" src="https://img.shields.io/github/actions/workflow/status/salfetka8387/dji-transfer/release.yml?branch=main&amp;style=flat-square&amp;label=macOS%20tests"></a>
   <a href="docs/SETUP.md"><img alt="Python 3.9+" src="https://img.shields.io/badge/Python-3.9%2B-236597?style=flat-square"></a>
   <a href="CONTRIBUTING.md"><img alt="Contributors welcome" src="https://img.shields.io/badge/contributors-welcome-047c63?style=flat-square"></a>
-  <p><a href="#install-on-a-mac"><strong>Install</strong></a>　·　<a href="#see-it-in-action">Preview</a>　·　<a href="docs/VERSIONS.md">Update &amp; roll back</a>　·　<a href="CHANGELOG.md">Changelog</a>　·　<a href="AGENTS.md">Codex</a>　·　<a href="ROADMAP.md">Roadmap</a></p>
+  <p><a href="#install-on-a-mac"><strong>Install</strong></a>　·　<a href="#see-it-in-action">Preview</a>　·　<a href="docs/VERSIONS.md">Update &amp; roll back</a>　·　<a href="CHANGELOG.md">Changelog</a>　·　<a href="docs/SETUP.md">New Mac with Codex</a>　·　<a href="AGENTS.md">Codex</a>　·　<a href="ROADMAP.md">Roadmap</a></p>
 </div>
 
 # DJI Transfer
@@ -34,22 +34,21 @@ Built for macOS. Choose **English, 简体中文 or Русский** using the ro
 
 ## Install on a Mac
 
-You need **macOS**, Git, Python 3.9 or newer with `venv`, and an internet connection for the first install. For Desktop handoff use the Telegram Desktop app signed in to your own account. No bot is needed.
+Open Codex on the destination Mac, give it access to a local development folder and send this request.
+
+> Set up DJI Transfer from https://github.com/salfetka8387/dji-transfer. Read AGENTS.md, check this Mac and install and open the latest verified release if the Mac is new. Verify the version and service. Preserve existing work and leave media and Telegram alone.
+
+For a manual first install use macOS, Git and Python 3.9+ with `venv`. Run this from a development folder if you have no checkout yet.
 
 ```sh
 git clone https://github.com/salfetka8387/dji-transfer.git
 cd dji-transfer
-python3 manage.py install
-open "$HOME/Applications/DJI Transfer.app"
+python3 -B scripts/doctor.py --online
 ```
 
-The installer selects the highest published release and gives it a private Python environment. Open **DJI Transfer** from your Applications folder on subsequent launches. The dashboard runs at [127.0.0.1:17846](http://127.0.0.1:17846/). You can drag the app to the Dock or create an alias on the Desktop.
+On a fresh Mac the check prints three commands to install the verified tag, open the app and verify the active build. Run them one at a time. Open [the dashboard](http://127.0.0.1:17846/) and confirm the version. For subsequent launches use `~/Applications/DJI Transfer.app`.
 
-**Setting up another Mac with Codex?** Open this repository in Codex and paste the following request.
-
-> Read AGENTS.md and docs/SETUP.md. Install the latest tested release of DJI Transfer on this Mac, launch it and verify the local dashboard. Keep my catalog, media, Telegram account and download folders private. Stop before sending or deleting any files.
-
-A second Mac gets the app and its development history. Its local catalog starts independently. See [moving between Macs](docs/SETUP.md#two-macs) for archive access, code changes and the limits of Desktop handoff.
+[Setup and troubleshooting](docs/SETUP.md) covers existing installations and two Macs. Each Mac has a separate catalog and Telegram login. For [development](CONTRIBUTING.md#build-and-test) run `python3 -B scripts/check_all.py --setup` in a separate branch. No installation of the app is required for tests.
 
 ## Queue a day without waiting between albums
 
@@ -110,15 +109,15 @@ Open [the read-only demo](http://127.0.0.1:17847/). Explore the trip, filters an
 
 ## Version history you can use
 
-Each tested release has a tag, a link to its exact commit and notes in English, Russian and Simplified Chinese. Click the version in the sidebar to check for updates or switch to the previous local release. You can also run these commands from the checkout.
+Each tested release has a tag, a link to its exact commit and notes in English, Russian and Simplified Chinese. Click the version in the sidebar to check for updates or switch to the previous local release. Before switching, finish all jobs. In the checkout, choose the relevant command. Replace `TAG` with the verified tag from the online check.
 
-```sh
-python3 manage.py list
-python3 manage.py update
-python3 manage.py rollback
-```
+| Task | Command |
+| --- | --- |
+| Check the published version | `python3 -B scripts/doctor.py --online` |
+| Update to that version | `python3 -B manage.py update --version TAG` |
+| Restore the previous local installation if available | `python3 -B manage.py rollback` |
 
-Run the command you need. Finish transfers before switching. A rollback changes the application code and environment. It cannot undo a file deletion. [Release policy and recovery](docs/VERSIONS.md) · [Changes](CHANGELOG.md)
+A rollback cannot recover deleted files. [Release policy and recovery](docs/VERSIONS.md) · [Changes](CHANGELOG.md)
 
 ## Build with us
 

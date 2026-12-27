@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 2026-12-28 · 在新 Mac 上使用 Codex 设置项目 <!-- release: codex-first-run -->
+
+- 在另一台 Mac 上用 Codex 打开项目。简体中文、英语和俄语的设置指南介绍了首次安装、已有队列、更新和恢复流程。
+- 安装前运行 `python3 -B scripts/doctor.py --online`，检查本机环境、版本标签、提交和 GitHub Actions 的运行结果。
+- 运行 `python3 -B scripts/check_all.py --setup` 即可准备开发环境并执行所有检查。传输测试与真实的“下载”文件夹及 Telegram 进度检测相互隔离。
+- 已安装的应用代码和媒体目录格式保持不变，无需迁移数据或更新应用。
+
 ## 2026-12-28 · 加快导入并改进故障恢复 <!-- release: resilient-transfers -->
 
 - 批量导入时，每个文件复制完成后都会立即显示在媒体库中。任务结束时，应用会扫描整个媒体库。数据没有变化时，扫描不会重写目录文件。检查某个存储设备失败时，其他存储卡仍然可见。

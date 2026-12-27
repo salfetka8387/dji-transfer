@@ -1,6 +1,6 @@
 <div align="center">
   <img src="assets/cover.svg" width="100%" alt="DJI Transfer，按拍摄日期归档，随时查看每份素材的位置">
-  <p><a href="README.md">English</a>　·　<a href="README.ru.md">Русский</a>　·　<strong>简体中文</strong>　·　<a href="https://github.com/salfetka8387/dji-transfer/releases">下载版本</a>　·　<a href="CHANGELOG.zh-CN.md">版本记录</a>　·　<a href="AGENTS.md">Codex 开发指南</a></p>
+  <p><a href="README.md">English</a>　·　<a href="README.ru.md">Русский</a>　·　<strong>简体中文</strong>　·　<a href="https://github.com/salfetka8387/dji-transfer/releases">下载版本</a>　·　<a href="CHANGELOG.zh-CN.md">版本记录</a>　·　<a href="docs/SETUP.zh-CN.md">使用 Codex 设置新 Mac</a>　·　<a href="AGENTS.md">Codex 开发指南</a></p>
 </div>
 
 # DJI Transfer · macOS 影像素材管理
@@ -49,22 +49,21 @@
 
 ## 在另一台 Mac 上安装
 
-需要 Git、Python 3.9 或更高版本，以及网络连接。推荐使用 Python 3.11 或 3.12。使用桌面版发送时，请在本机登录自己的 Telegram Desktop 账号。
+在目标 Mac 上打开 Codex，授权它访问本机的项目文件夹，然后发送以下请求。
+
+> 请从 https://github.com/salfetka8387/dji-transfer 设置 DJI Transfer。先阅读 AGENTS.md，检查这台 Mac。如果本机没有应用和相关数据，请安装并打开通过验证的最新版本，核对版本和本地服务。保留已有工作，不要操作媒体文件或 Telegram 账号。
+
+手动安装需要 macOS、Git，以及包含 `venv` 的 Python 3.9 或更高版本。如果还没有本地项目副本，请在开发目录中执行以下命令。
 
 ```sh
 git clone https://github.com/salfetka8387/dji-transfer.git
 cd dji-transfer
-python3 manage.py install
-open "$HOME/Applications/DJI Transfer.app"
+python3 -B scripts/doctor.py --online
 ```
 
-安装程序会获取已发布的最新版本，并为它创建独立的 Python 环境。以后直接从用户目录下的“应用程序”启动即可。在浏览器中打开[本地媒体库](http://127.0.0.1:17846/)，然后在右上角选择“简体中文”。
+如果是首次安装，检查工具会给出三条命令，用于安装经过验证的版本、启动应用和验证当前版本。请逐条执行，打开[控制面板](http://127.0.0.1:17846/)并核对版本。以后可直接打开 `~/Applications/DJI Transfer.app`。
 
-**使用 Codex 安装**　打开项目目录，向 Codex 发送以下要求。
-
-> 请先阅读 AGENTS.md 和 docs/SETUP.md。在这台 Mac 上安装最新的已测试版本，启动应用并检查本地媒体库。不要上传或删除任何素材，也不要把个人目录、会话或账号信息提交到 Git。
-
-两台电脑共享源代码与版本历史。媒体、登录会话、任务队列和本地目录分别保存在各自的 Mac 上。默认桌面版交接不会自动导入另一台电脑的收藏夹历史。请在新设备单独登录。需要重建远程索引时，可选用 Telegram API 模式并在本机输入自己的配置。
+[安装和故障排查指南](docs/SETUP.zh-CN.md)介绍了如何处理已有安装以及如何在两台 Mac 上使用。每台 Mac 各自保留媒体目录并单独登录 Telegram。要[参与开发](CONTRIBUTING.md#build-and-test)，请在独立分支运行 `python3 -B scripts/check_all.py --setup`。测试无需安装应用。
 
 ## 如何理解进度
 
@@ -92,16 +91,15 @@ python3 -m venv .venv
 
 ## 更新与回退
 
-每个通过测试的版本都有独立的标签、对应提交的链接，以及简体中文、英语和俄语的发行说明。可在[简体中文版本记录](CHANGELOG.zh-CN.md)中查看各次更新。点击侧栏下方的版本按钮检查更新，待队列空闲后再更新或回退。也可以在项目目录中选择相应命令。
+每个通过测试的版本都有独立的标签、对应提交的链接，以及简体中文、英语和俄语的发行说明。可在[简体中文版本记录](CHANGELOG.zh-CN.md)中查看各次更新。点击侧栏下方的版本按钮检查更新，待队列空闲后再更新或回退。在项目目录中选择所需命令。请将 `TAG` 替换为第一条命令验证过的标签。
 
-| 命令 | 操作 |
+| 操作 | 命令 |
 | --- | --- |
-| `python3 manage.py list` | 查看已安装和已发布的版本 |
-| `python3 manage.py update` | 更新到最新发布版本 |
-| `python3 manage.py rollback` | 离线切换回上一个已安装版本 |
-| `python3 manage.py rollback --version v0.1.1` | 回到指定版本，请替换为实际存在的标签 |
+| 检查发布版本 | `python3 -B scripts/doctor.py --online` |
+| 更新到验证过的版本 | `python3 -B manage.py update --version TAG` |
+| 如果本机保留了上一版本，可离线回退 | `python3 -B manage.py rollback` |
 
-版本回退只切换应用代码和运行环境，无法恢复已删除的媒体。详见[更新与恢复指南](docs/VERSIONS.md)。
+版本回退无法恢复已删除的媒体。详见[更新与恢复指南](docs/VERSIONS.md)。
 
 ## 一起开发
 
