@@ -23,6 +23,8 @@ def source_for(v, drives, action, source=None):
         (l for l in drives if (not source or l == source) and l in v and not v[l].get("offline")), None
     )
     tg = v.get("tg", {})
+    if action == "dayrestore":
+        return "tg" if tg.get("complete") else None
     if action == "archive":
         if tg.get("complete"):
             return
@@ -70,7 +72,7 @@ def batch_space(engine, entries, action, limit, j):
     size = 0
     for ident, n, l, _ in entries:
         f = engine.lib.rows[ident]["files"][n][l]
-        if l not in ("work", "mac") and "mac" not in engine.lib.rows[ident]["files"][n]:
+        if action == "dayrestore" or (l not in ("work", "mac") and "mac" not in engine.lib.rows[ident]["files"][n]):
             size += f["size"]
         if action == "archive" and not delivered(j, ident, n):
             extra = max(extra, min(f["size"], volume_bytes(f["size"], limit)))
@@ -414,9 +416,13 @@ async def run(engine, j, pulse):
                     if loc in ("mac", "work"):
                         check(f)
                         continue
-                    target = lib.target(r) / n
+                    if action == "dayrestore":
+                        need(loc == "tg" and r["day"] == j["downloadDay"], "Источник изменился")
+                        target = folder(desktop.DOWNLOADS, "DJI", r["day"]) / n
+                    else:
+                        target = lib.target(r) / n
                     tmp = engine.temp / (j["id"] + "-" + str(i) + ".part")
-                    prior = v.get("mac")
+                    prior = None if action == "dayrestore" else v.get("mac")
                 if prior:
                     need(
                         key(prior) == j.get("createdFiles", {}).get(ident, {}).get(n),
@@ -442,6 +448,11 @@ async def run(engine, j, pulse):
                             dict(path=str(target), sig=st, size=st[2])
                         )
                         engine.persist()
+                if action == "dayrestore":
+                    with lib.lock:
+                        lib.data.setdefault("exports", {})[str(target)] = dict(
+                            sig=sig(target), name=n, day=r["day"])
+                        lib.commit()
                 if not is_upload:
                     j["done"].append(i)
                     engine.persist()

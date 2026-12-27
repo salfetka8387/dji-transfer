@@ -302,3 +302,70 @@ monitor = Monitor(BASE)
 
 def start():
     threading.Thread(target=monitor.run, daemon=True, name='DJI progress').start()
+
+
+def staged_removal(engine, ids):
+    """Select only completed, receipt-audited temporary documents and their known aliases."""
+    from storage import need
+    base = engine.lib.base
+    cfg = read(base / 'ordered-progress.json')
+    root = base / 'scratch' / cfg['folder']
+    need(root.resolve() == root and root.parent == base/'scratch' and
+         Path(cfg['journal']).name == cfg['journal'], 'Проверь папку временных файлов')
+    journal = read(root / cfg['journal'])
+    need(journal['job'] == cfg['job'] and journal['status'] == 'done' and
+         any(j['id']==cfg['job'] and j['state']=='done' for j in engine.jobs) and
+         all(j['state'] in ('done','cancelled') for j in engine.jobs), 'Сначала заверши очередь')
+    sent = set(journal['confirmed'])
+    paths = {}
+    for batch in journal['batches']:
+        label = batch['group']
+        if not re.fullmatch('send[0-9]+', label):
+            continue  # Earlier local-only batches do not own Desktop staging aliases.
+        need(batch['state']=='confirmed','Сначала заверши очередь')
+        for item in read(root / (label + '.json')):
+            n = item['name']
+            if n in sent and n in batch['names'] and Path(n).name == n:
+                paths[n] = (label, item)
+    targets, last, detail = [], [], []
+    for ident in dict.fromkeys(ids):
+        row = engine.lib.rows.get(ident)
+        need(row and not row.get('conflict'), 'Список изменился или есть конфликт имён')
+        for name, fs in row['files'].items():
+            tg = fs.get('tg',{})
+            if not tg.get('complete') or not tg.get('sha'):
+                continue
+            members = []
+            for part in tg['parts']:
+                n = part['name']
+                if n not in paths or not (part.get('desktopAuditedAt') or part.get('desktopVerified')):
+                    break
+                label, item = paths[n]
+                group = item.get('group','')
+                need(part.get('staged') == [root.name, group] and
+                     re.fullmatch(r'[A-Za-z0-9_-]+',group) and original(n)==name and part.get('partsha'),
+                     'Проверь папку временных файлов')
+                aliases = []
+                for parent in dict.fromkeys((group,label)):
+                    p = root / parent / n
+                    if not p.exists():
+                        continue
+                    stamp = sig(p)
+                    need(stamp[:4] == item['stamp'][:4] and stamp[2] == part['size'],
+                         'Временная часть изменилась')
+                    aliases.append(dict(path=str(p),sig=stamp))
+                if not aliases:
+                    break
+                members.append(dict(aliases=aliases, sha=part['partsha']))
+            if not members or len(members)!=len(tg['parts']):
+                continue
+            survivor = next((f for loc,f in fs.items() if loc!='tg' and f.get('path') and
+                             not f.get('offline') and f['size']==tg['size']),None)
+            if not survivor:
+                last.append(name)
+            targets.append(['staged',dict(members=members,sha=tg['sha'],survivor=survivor)])
+            detail.append(dict(name=name,loc='staged',size=sum(p['size'] for p in tg['parts']),
+                               path=str(root),count=len(members),kept=[l for l,f in fs.items()
+                               if not f.get('offline') and f.get('complete',True)]))
+    need(targets,'Нет сверенных временных копий')
+    return targets,last,detail,[]

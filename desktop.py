@@ -11,7 +11,8 @@ import subprocess
 from pathlib import Path
 from storage import check, sig, valid, need
 
-INBOX = Path.home() / "Downloads" / "Telegram Desktop"
+DOWNLOADS = Path.home() / "Downloads"
+INBOX = DOWNLOADS / "Telegram Desktop"
 FALLBACK = Path.home() / "Movies" / "DJI Transfer" / "Входящие"
 # Desktop displays sizes rounded or truncated to tenths of a MiB.
 ROUNDING = 105000
@@ -58,7 +59,7 @@ def readable(p, stamp):
 def candidates(name):
     transfer_path(name)
     stem, suffix = Path(name).stem, Path(name).suffix
-    for parent in [FALLBACK, INBOX]:
+    for parent in [FALLBACK, INBOX, DOWNLOADS]:
         for filename in [name] + [f"{stem} ({i}){suffix}" for i in range(1, 6)]:
             p = parent / filename
             try:

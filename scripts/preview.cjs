@@ -12,7 +12,7 @@ const assert = require('node:assert/strict')
     await page.goto('http://127.0.0.1:17847/')
     await page.getByRole('heading',{name:'North Coast'}).waitFor({timeout:90000})
     assert.equal(await page.locator('tbody tr').count(),6)
-    page.setDefaultTimeout(4500); const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
+    page.setDefaultTimeout(30000); const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
     for (const code of ['ru','zh','en']) {
       if (code!=='ru') {
         await Promise.all([page.waitForEvent('load'),page.locator('#language').selectOption(code)])
@@ -36,6 +36,14 @@ const assert = require('node:assert/strict')
         if(code!=='ru')assert.deepEqual(content.replaceAll('Русский','').match(/[а-яё]+/gi),null)
       }
       await inspect('body')
+      assert(!(await page.locator('body').innerText()).includes('≈'))
+      for(const target of ['[data-location=mac]','[data-location=sd]','[data-location=tg]','.download-day']) {
+        await page.locator('.folder.chosen '+target).click()
+        await inspect('dialog')
+        assert.equal(await page.locator('dialog [data-act="confirmDelete"]').count(),0)
+        if(target==='.download-day') assert.match(await page.locator('dialog').innerText(),/Downloads\/DJI\/2024-04-04/)
+        await page.locator('dialog [data-act=close]').first().click()
+      }
       for(const v of ['info','telegram','bulkcopy']) {
         await page.locator('[data-act="'+v+'"]').first().click()
         await inspect('dialog')
@@ -45,8 +53,8 @@ const assert = require('node:assert/strict')
       await page.locator('#qicon').click()
       await inspect('.live-transfer')
       await page.locator('aside [data-v="North Coast"]').first().click()
-      await page.locator('button.folder').last().click()
-      console.log(code,await page.locator('#language').inputValue(),await page.locator('button.folder').last().innerText())
+      await page.locator('.folder .open-day').last().click()
+      console.log(code,await page.locator('#language').inputValue(),await page.locator('article.folder').last().innerText())
       if(code==='zh')await page.screenshot({path:'assets/library-zh.png'})
     }
     await page.screenshot({path:'assets/library.png'})

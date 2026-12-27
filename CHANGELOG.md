@@ -1,5 +1,12 @@
 # Release notes
 
+## Restore a day and review each location · 0.1
+
+- Open the card, Mac or Telegram count on a day. Review only the selected location and see what copies remain. Sensitive removals require a second confirmation.
+- See which recordings were checked against Saved Messages. Cached names, observed delivery and byte verification are distinct.
+- Use **Download day** to restore available Telegram originals and sidecars to `~/Downloads/DJI/YYYY-MM-DD/`. Desktop mode waits for downloaded attachments and unpacks complete sets automatically. Connected API mode can fetch indexed attachments directly.
+- Track temporary copies after clearing completed transfers and protect modified files during restore and cleanup.
+
 ## A smaller language picker and a dashboard that fits · 0.1
 
 - Choose a language from a circular flag in the toolbar. Native keyboard selection and full language names remain available.

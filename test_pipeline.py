@@ -257,3 +257,41 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(list(out.iterdir()), [unrelated])
         self.assertEqual(len(list(self.dcim.glob("*"))), 2)
         self.assertEqual(len([p for p in self.lib.root.rglob("*") if p.is_file()]), 2)
+
+    def test_day_restore_uses_saved_messages_even_with_card_and_original(self):
+        target = self.root/'DownloadRoot'
+        target.mkdir()
+        with patch.object(desktop, 'DOWNLOADS', target, create=True):
+            self.add('archive',self.first)
+            self.run_worker('send')
+            clips = self.batches[0]
+            data = {part.name:part.read_bytes() for part in clips}
+            self.ack()
+            self.run_worker()
+            for part in clips[:-1]:
+                (target/part.name).write_bytes(data[part.name])
+            j = self.add('dayrestore',self.first)
+            self.assertEqual({entry[2] for entry in j['entries']},{'tg'})
+            self.run_worker('inbox')
+            self.assertIn(clips[-1].name,j['wait']['names'])
+            (target/clips[-1].name).write_bytes(data[clips[-1].name])
+            self.e.inbox_ready()
+            self.run_worker()
+            out = target/'DJI'/'2024-04-25'
+            self.assertEqual(set(p.name for p in out.iterdir()),set(p.name for p in self.dcim.iterdir()))
+            for p in self.dcim.iterdir():
+                self.assertEqual(p.read_bytes(),(out/p.name).read_bytes())
+            self.assertTrue(all((target/p.name).exists() for p in clips))
+            self.assertEqual(self.lib.view()['items'][0]['states']['export'],'yes')
+            self.assertTrue(self.lib.view()['items'][0]['states']['mac'])
+            updated = next(out.glob('*.MP4'))
+            updated.write_bytes(b'local edit')
+            self.lib.scan()
+            self.add('dayrestore',self.first)
+            with self.assertRaises(ValueError):
+                self.run_worker()
+            self.assertEqual(updated.read_bytes(),b'local edit')
+
+    def test_no_telegram_day_restore_from_a_camera(self):
+        with self.assertRaises(ValueError):
+            self.add('dayrestore',self.first)

@@ -51,6 +51,16 @@ The installer selects the highest published release and gives it a private Pytho
 
 A second Mac gets the app and its development history. Its local catalog starts independently. See [moving between Macs](docs/SETUP.md#two-macs) for archive access, code changes and the limits of Desktop handoff.
 
+## Restore one shooting day
+
+Choose **Download day** below the Telegram count. Check the day, number of available files and free space. The destination is **`~/Downloads/DJI/YYYY-MM-DD/`**. Check that a full day fits, including temporary volumes.
+
+- **Telegram Desktop** · Start the watch in DJI. In Saved Messages download the listed documents to Downloads or Downloads/Telegram Desktop. The queue waits for complete files and rebuilds split ZIP recordings automatically.
+- **Connected API** · After indexing Saved Messages, the queue can fetch the documents directly. It keeps sidecars and checks stored digests when available.
+- **Existing edits** · A different file at the destination stops that restore. The queue preserves downloaded parts and existing output.
+
+Click any day’s card, Mac or Telegram count to inspect the location. A separate review lists names and remaining copies. Mac library, Downloads, temporary files and editing folders can be selected independently. A last copy needs typed confirmation. For Desktop-only messages, finish removal inside Telegram. Direct Telegram deletion requires an authenticated API index.
+
 ## From card to archive
 
 ![A recording and an LRF sidecar become a group of three Telegram documents](assets/workflow.svg)

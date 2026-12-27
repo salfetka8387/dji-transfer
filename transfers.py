@@ -178,6 +178,45 @@ async def download(cloud, client, n, f, target, tmp, pulse):
         install(tmp, target, f.get("sha") or h.hexdigest(), pulse)
 
 
+
+def remove_staging(targets):
+    """Check the whole selection before removing a single link."""
+    paths = []
+    for location, group in targets:
+        need(location == "staged", "Проверь папку временных файлов")
+        survivor = group["survivor"]
+        if survivor:
+            need(digest(check(survivor), lambda *_: None) == group["sha"], "Другая копия отличается. Удаление остановлено.")
+        for member in group["members"]:
+            aliases = member["aliases"]
+            first = check(aliases[0])
+            need(digest(first, lambda *_: None) == member["sha"], "Временная часть изменилась")
+            for f in aliases:
+                need(check(f).samefile(first), "Временная часть изменилась")
+                paths.append(f)
+    need(len(paths) == len({f["path"] for f in paths}), "Проверь папку временных файлов")
+    for _,group in targets:
+        if group["survivor"]:
+            check(group["survivor"])
+    for f in paths:
+        check(f)
+    touched = set()
+    for f in paths:
+        path = Path(f["path"])
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+            stamp = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
+            inode = tuple(stamp[:2])
+            # Unlinking the first hard link changes ctime on the remaining aliases.
+            need(stamp == f["sig"] or (inode in touched and stamp[:4] == f["sig"][:4]),
+                 "Временная часть изменилась")
+            os.unlink(path.name, dir_fd=fd)
+            touched.add(inode)
+        finally:
+            os.close(fd)
+
+
 class Stop(Exception):
     pass
 
@@ -287,9 +326,9 @@ class Engine:
     def add(self, action, ids, source=None):
         with self.lock:
             need(not self.deleting, "Дождись окончания удаления")
-            if action not in ("copy", "collect", "archive", "onmac"):
+            if action not in ("copy", "collect", "archive", "onmac", "dayrestore"):
                 need(self.tg.status == "ready", "Сначала подключи Telegram")
-            if action in ("onmac", "archive"):
+            if action in ("onmac", "archive", "dayrestore"):
                 entries, size = pipeline.selection(self, action, ids, source)
                 need(entries, "Нет новых файлов для передачи")
             elif action == "sync":
@@ -332,6 +371,13 @@ class Engine:
                 name="",
                 created=int(time.time()),
             )
+            if action == "dayrestore":
+                with self.lib.lock:
+                    days = {self.lib.rows[e[0]]["day"] for e in entries}
+                    need(len(days) == 1, "Выбери один день")
+                    j["downloadDay"] = next(iter(days))
+                    if not all(self.lib.rows[i]["files"][n][loc].get("live") for i,n,loc,_ in entries):
+                        j["transport"] = "desktop"
             self.jobs.append(j)
             self.persist()
             self.wake.set()
@@ -353,7 +399,17 @@ class Engine:
     def control(self, ident, op, packet=None):
         with self.lock:
             if op == "clear":
-                self.jobs = [j for j in self.jobs if j["state"] not in ("done", "cancelled")]
+                # A cleared transfer can still own temporary copies. Keep its
+                # manifest for location counts and explicit cleanup.
+                kept = []
+                for job in self.jobs:
+                    if job["state"] not in ("done","cancelled"):
+                        kept.append(job)
+                    elif job["state"] == "done" and any(
+                        part.get("staged") for part in job.get("verifiedParts",{}).values()):
+                        job["hidden"] = True
+                        kept.append(job)
+                self.jobs = kept
             else:
                 j = next((j for j in self.jobs if j["id"] == ident), None)
                 need(j is not None, "Нет такой задачи")
@@ -493,11 +549,11 @@ class Engine:
             j.update(stage=stage, at=at, amount=amount)
 
         action = j["action"]
-        if action in ("archive", "onmac"):
+        if action in ("archive", "onmac", "dayrestore"):
             return await pipeline.run(self, j, pulse)
         async with contextlib.AsyncExitStack() as stack:
             client = None
-            if action not in ("copy", "collect", "archive", "onmac"):
+            if action not in ("copy", "collect", "archive", "onmac", "dayrestore"):
                 need(self.tg.gate.acquire(False), "Подожди завершения входа в Telegram")
                 stack.callback(self.tg.gate.release)
                 pulse("Соединение с Telegram", 0, 0)
@@ -537,6 +593,13 @@ class Engine:
                 self.lib.scan()
 
     def deletion(self, ids, locations):
+        if "staged" in locations:
+            from live_progress import staged_removal
+            need(list(locations) == ["staged"], "Выбери одно хранилище")
+            return staged_removal(self,ids)
+        busy = {e[0] for j in self.jobs if j["state"] not in ("done","cancelled")
+                for i,e in enumerate(j.get("entries",[])) if i not in j.get("done",[])}
+        need(not busy.intersection(ids),"Некоторые файлы уже в очереди")
         rows = self.lib.rows
         targets = []
         last = []
@@ -553,13 +616,18 @@ class Engine:
                     if l == "tg":
                         need(self.tg.status == "ready" and f["live"], "Сначала подключи и обнови Telegram")
                     else:
-                        need(l in ["mac", "work"] or l in self.lib.drives, "Носитель отключён")
+                        need(l in ["mac", "work", "export"] or l in self.lib.drives, "Носитель отключён")
                         check(f)
                     targets.append([l, f])
                     detail.append(
                         dict(
                             name=n,
                             loc=l,
+                            kept=[other for other,copy in fs.items() if other not in locations and
+                                  not copy.get("offline") and copy.get("complete",True) and
+                                  (other != "tg" or copy.get("live") or all(
+                                     p.get("desktopConfirmed") or p.get("desktopVerified")
+                                     for p in copy.get("parts",[])))],
                             path=f.get("path"),
                             size=f["size"],
                             count=len(f.get("parts", [])) or 1,
@@ -612,6 +680,10 @@ class Engine:
                 targets, last, detail, witnesses = self.deletion(ticket[1], ticket[2])
                 need(key([targets, last, witnesses]) == ticket[3], "Копии изменились. Подтверди заново.")
             need(answer == ("УДАЛИТЬ" if last else "ok"), "Нужно дополнительное подтверждение")
+
+            if ticket[2] == ["staged"]:
+                remove_staging(targets)
+                return
 
             def proof(f):
                 return digest(check(f), lambda *x: None) if f.get("path") else f["sha"]

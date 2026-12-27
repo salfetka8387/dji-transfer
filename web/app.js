@@ -45,6 +45,7 @@ const glyphs = {
   sidebar: 'M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16M5.5 8h1M5.5 11h1',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
   refresh: 'M20 10a8 8 0 1 0-.6 6M20 4v6h-6',
+  download: 'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
   queue: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
   library: 'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z',
   new: 'M4 13H2l4-9h12l4 9h-7a3 3 0 0 1-6 0H4M2 13v6q0 1 2 1h16q2 0 2-1v-6',
@@ -144,6 +145,7 @@ let state,
   refreshing = false,
   pending = 0
 const actions = {
+  dayrestore: t('Скачать день'),
   archive: t('Загрузить в Telegram'),
   onmac: t('Скопировать на Mac'),
   collect: t('Сохранить в медиатеке'),
@@ -160,7 +162,7 @@ const labels = {
   tg: 'Telegram',
 }
 const loc = (l) =>
-  ({ mac: t('Медиатека Mac'), work: t('Рабочая папка на Mac'), tg: 'Telegram' })[l] ||
+  ({ staged: t('Временно на Mac'), export: t('Загрузки'), mac: t('Медиатека Mac'), work: t('Рабочая папка на Mac'), tg: 'Telegram' })[l] ||
   state.drives[l]?.name ||
   t('Отключённая карта')
 const statuses = {
@@ -261,7 +263,7 @@ function viewRows(r) {
   if (view === 'trip') return r.trip === trip
   if (view === 'new') return isNew(r)
   if (view === 'tg') return r.states.tg || receivedInSession(r)
-  if (view === 'mac') return r.states.mac || r.states.work
+  if (view === 'mac') return onThisMac(r,state.jobs)
   if (view.startsWith('sd')) return r.states[view]
   return true
 }
@@ -286,6 +288,30 @@ function groupSize(rows) {
 }
 // A file is counted once per location even if it has multiple ZIP parts or
 // hard links. A read offset is never evidence of receipt or local presence.
+function stagedFor(row, jobs) {
+  return jobs.find(j=>!j.live?.stale && j.live?.records?.[row.id])?.live.records[row.id]?.localFiles || {}
+}
+function onThisMac(row, jobs) {
+  const staged = stagedFor(row,jobs)
+  return Boolean(row.states.mac || row.states.work || row.states.export ||
+    row.details.some(f=>['raw','zip'].includes(staged[f.name])))
+}
+function checkedDelivery(row) {
+  return row.details.length>0 && row.details.every(f=>f.receiptChecked)
+}
+function dayItems(value) {
+  return state.items.filter(r=>r.trip===trip && r.day===value)
+}
+function storageOptions(rows, key, drives, jobs) {
+  if (key==='tg') return ['tg']
+  if (key==='sd') return Object.keys(drives).filter(k=>k.startsWith('sd') &&
+    rows.some(r=>r.states[k] && r.states[k]!=='offline'))
+  if (key!=='mac') return []
+  const result = ['mac','export','work'].filter(l=>rows.some(r=>r.states[l]))
+  if (rows.some(r=>r.details.some(f=>stagedFor(r,jobs)[f.name]))) result.push('staged')
+  return result
+}
+
 function dayCounts(rows, jobs, drives) {
   const c = {total:0, sd:0, mac:0, tg:0, temp:0, zip:0, offline:0, cached:0}
   for (const row of rows) {
@@ -295,7 +321,7 @@ function dayCounts(rows, jobs, drives) {
       const cards = f.places.filter(k => k.startsWith('sd'))
       if (cards.some(k => Object.hasOwn(drives,k) && row.states[k] !== 'offline')) c.sd++
       else if (cards.length) c.offline++
-      if (f.places.some(k => k === 'mac' || k === 'work')) c.mac++
+      if (f.places.some(k => k === 'mac' || k === 'work' || k === 'export')) c.mac++
       else if (['raw','zip'].includes(current?.localFiles?.[f.name])) {
         c.mac++
         c.temp++
@@ -314,23 +340,28 @@ function dayCounts(rows, jobs, drives) {
 function locationStrip(rows) {
   const c = dayCounts(rows, state.jobs, state.drives)
   const columns = [['sd',t('Карта')],['mac','Mac'],['tg','Telegram']]
-  const visible = key => key === 'tg' && c.cached ? '≈' + (c.tg+c.cached) : c[key]
+  const visible = key => key === 'tg' ? c.tg+c.cached : c[key]
+  const d = rows[0].day
   const notes = []
   if (c.temp) notes.push(t('Временно на Mac') + ' · ' + c.temp + (c.zip ? ' (' + c.zip + ' ' + t('в ZIP') + ')' : ''))
   if (c.cached) notes.push(t('Список Telegram') + ' · ' + c.cached)
   if (c.offline) notes.push(t('Карта отключена') + ' · ' + c.offline)
   return `<div class="day-files"><span>${t('Файлы')}</span><span>${groupSize(rows)}</span></div>
     <div class="locations">${columns.map(([key,name]) =>
-      `<span class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
+      `<button data-act="dayLocation" data-v="${d}|${key}" class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
         <span>${icon(key)}${name}</span><b>${visible(key)}<small>/${c.total}</small></b>
-      </span>`).join('')}</div>${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
+      </button>`).join('')}</div>${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
 }
 
 function folders() {
   return `<div class="folders">${days
     .map((d, i) => {
       const rows = scope.filter((r) => r.day === d)
-      return `<button data-act="day" data-v="${d}" class="folder ${d === day ? 'chosen' : ''}"><div class="line">${art(i)}<div><strong>${dayName(i + 1)}</strong><div class="meta">${date(d)}</div></div>${icon('next', 'right')}</div>${locationStrip(rows)}${dayTransfer(d, rows)}</button>`
+      const available = rows.some(r=>r.details.some(f=>f.remoteComplete))
+      const restore = available ? btn('restoreDay',t('Скачать день'),'download','download-day',d) : ''
+      return `<article data-v="${d}" class="folder ${d === day ? 'chosen' : ''}">
+        <button class="line open-day" data-act="day" data-v="${d}">${art(i)}<span><strong>${dayName(i + 1)}</strong><span class="meta">${date(d)}</span></span>${icon('next','right')}</button>
+        ${locationStrip(rows)}${dayTransfer(d,rows)}${restore}</article>`
     })
     .join('')}</div>`
 }
@@ -341,6 +372,7 @@ function liveRow(r) {
   return state.jobs.find(j => j.state === 'waiting' && j.live?.active && j.live.records?.[r.id])?.live
 }
 function destination(r, action, status) {
+  if (action==='archive' && checkedDelivery(r)) return badge('verified',t('Сверено с «Избранным»'))
   const session = action === 'archive' && liveRow(r)
   if (session) {
     const row = session.records[r.id]
@@ -354,13 +386,13 @@ function destination(r, action, status) {
       return btn('queue',label + ' · '+pc+'%'+meter(pc/100),'','transit','',session.sending)
     }
     const title = { planned:t('Запланировано'), copying:t('С карты'), staged:t('Подготовлено'), queued:t('В очереди'),
-      sending:session.stale ? t('В очереди') : '≈ ' + pc + '%' }[row.state]
+      sending:session.stale ? t('В очереди') : pc + '%' }[row.state]
     return btn('queue', title, 'queue','quick', '', row.state === 'sending'
       ? t('Текущее вложение ·') + ' ' + session.sending : t('Показать ход загрузки'))
   }
   const mac = action === 'onmac'
   if (mac && !status) {
-    const saved = state.jobs.find(j=>!j.live?.stale && j.live?.records?.[r.id])?.live.records[r.id]?.localFiles
+    const saved = stagedFor(r,state.jobs)
     const count = r.details.filter(f=>saved?.[f.name]).length
     if (count) return btn('rowmac', t('Временно') + ' ' + count + '/' + r.details.length, 'mac','quick',r.id,
       t('Файлы для отправки на Mac. Нажми, чтобы сохранить постоянную копию'))
@@ -409,7 +441,7 @@ function fileRows() {
   return shown
     .map((r, i) => {
       const sd = driveState(r),
-        mac = r.states.mac || (r.states.work === 'yes' ? 'work' : r.states.work)
+        mac = r.states.mac || r.states.export || (r.states.work === 'yes' ? 'work' : r.states.work)
       const parts = r.details.reduce((n, f) => n + (f.parts > 1 ? f.parts : 0), 0)
       const match = r.name.match(/_(?:20\d{6})(\d\d)(\d\d)\d\d/)
       const sub = [
@@ -423,7 +455,7 @@ function fileRows() {
       return `<tr data-id="${r.id}" class="${sel.has(r.id) ? 'sel' : ''}"><td><input data-idx="${i}" type="checkbox" aria-label="${t('Выбрать')} ${esc(r.name)}" ${sel.has(r.id) ? 'checked' : ''}></td>
   <td>${btn('info', `<span class="filepic ${r.photo ? 'photo' : ''}">${icon(r.photo ? 'photo' : 'video')}</span><span class="cut">${esc(r.name)}<small>${esc(sub)}</small></span>`, '', 'filename', r.id, r.name)}</td>
   ${view === 'trip' && day ? '' : `<td>${date(r.day)}</td>`}
-  <td class="nums">${r.unknown ? (r.size ? '≥ ' + bytes(r.size, 2) : '—') : (r.approx ? '≈ ' : '') + bytes(r.size, 2)}</td>
+  <td class="nums">${r.unknown ? (r.size ? '≥ ' + bytes(r.size, 2) : '—') : bytes(r.size, 2)}</td>
   <td>${destination(r, 'onmac', mac)}</td>
   <td>${badge(r.states[sd], loc(sd))}</td><td>${destination(r, 'archive', r.states.tg)}</td>
   <td>${btn('info', '', 'more', 'muted', r.id, t('Действия с файлом'))}</td></tr>`
@@ -516,7 +548,7 @@ function eta(p, steps) {
   const secs = Math.max(1,...unfinished.map(s=>s.eta))
   const end = new Date((p.timestamp + secs) * 1000)
   const tomorrow = end.toDateString() !== new Date(p.timestamp * 1000).toDateString()
-  return '≈ ' + end.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false}) + (tomorrow ? ' ' + t('завтра') : '') + ' ' + t('· ещё') + ' ' + duration(secs)
+  return end.toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false}) + (tomorrow ? ' ' + t('завтра') : '') + ' ' + t('· ещё') + ' ' + duration(secs)
 }
 function fileLabel(name, p) {
   const m=name?.match(/_(\d{4})_D\.(\w+)(?:\.zip\.(\d+))?$/)
@@ -533,6 +565,11 @@ function dayTransfer(day, rows) {
   const complete = have === total && !cached && !pending
   let label = cached ? t('Список Telegram') : have ? t('В Telegram') : t('Нет в Telegram')
   let detail = have + ' ' + t('из') + ' ' + total + (complete ? ' ' + t('доставлено') : cached ? ' ' + t('в списке') : ' ' + t('в Telegram'))
+  const checked = rows.filter(checkedDelivery).length
+  if (!pending) {
+    label = checked===total ? t('Сверка завершена') : cached ? t('Без сверки') : label
+    detail += '<br>'+t('Сверено')+' '+checked+' '+t('из')+' '+total
+  }
   let fraction = have / total
   if (pending) {
     const prior = p.daily.filter(d => d.day < day).reduce((n,d) => n+d.size, 0)
@@ -548,8 +585,8 @@ function dayTransfer(day, rows) {
       `<br>${t('Сверено')} ` + pending.delivered + ' ' + t('из') + ' ' + pending.count +
       (prepared ? ' ' + t('· в очереди') + ' ' + prepared : '')
   }
-  const right = complete ? icon('check') : cached ? '' : percentage(fraction, 1) + '%'
-  return `<div class="day-status ${complete?'complete':pending?'transmitting':''}">
+  const right = complete && checked===total ? icon('check') : cached ? '' : percentage(fraction, 1) + '%'
+  return `<div class="day-status ${complete&&checked===total?'complete':pending?'transmitting':''}">
       <div class="day-caption"><span>${icon('tg')} ${label}</span><b>${right}</b></div>
       ${meter(fraction,complete?'#24aa79':cached?'#97abc3':'#1683f2')}
       <div class="day-details">${detail}</div>
@@ -644,13 +681,14 @@ function sentReview(id) {
 }
 function queuePage() {
   return `<div class="between"><h1>${t('Очередь')}</h1>${btn('clear', t('Убрать завершённые'), '', 'soft')}</div><p class="sub">${t('Передачи продолжаются после закрытия вкладки.')}</p>${
-    state.jobs
+    state.jobs.filter(j=>!j.hidden)
       .map((j) => {
         const running = j.state === 'running',
           finished = ['done', 'cancelled'].includes(j.state)
         if (j.live && (finished || j.wait?.stage === 'ordered')) return livePanel(j.live)
         let progress = j.amount ? j.at / j.amount : 0
         return `<div class="job"><div class="between"><h3>${actions[j.action]}</h3><span class="muted">${{ done: t('Готово'), waiting: j.wait?.stage === 'ordered' ? t('Передача') : t('Ждёт действия'), paused: t('Пауза'), cancelled: t('Отменено'), queued: t('В очереди'), running: t('Выполняется'), error: t('Ошибка') }[j.state]}</span></div>
+ ${j.downloadDay?'<p>~/Downloads/DJI/'+esc(j.downloadDay)+'/</p>':''}
  <p>${esc(j.state === 'waiting' || finished ? (j.record || j.name).replace(/\.LRF$/i, '') : j.name)}</p>${j.error ? `<p class="red">${esc(message(j.error))}</p>` : ''}
  ${running ? `${meter(progress)}<p class="muted small">${esc(message(j.stage))} · ${j.total ? j.index + ' ' + t('из') + ' ' + j.total : t('Найдено') + ' ' + j.at} ${j.amount ? ' · ' + Math.floor(progress * 100) + '%' : ''} ${j.speed && j.amount ? ' · ' + bytes(j.speed) + t('/с') : ''}</p>` : ''}
  ${waitActions(j)}
@@ -814,7 +852,7 @@ function info(id) {
          .map((p) => '<small>' + esc(p) + '</small>')
          .join(
            '',
-         )}${f.parts ? `<small>${t('Избранное ·')} ` + (f.parts === 1 ? t('целый файл') : plural(f.parts, t('часть ZIP'), t('части ZIP'), t('частей ZIP'))) + '</small>' : ''}</div>`,
+         )}${stagedFor(r,state.jobs)[f.name]?'<small>'+t('Временно на Mac')+(stagedFor(r,state.jobs)[f.name]==='zip'?' · ZIP':'')+'</small>':''}${f.receiptChecked?'<small>'+t('Сверено с «Избранным»')+'</small>':''}${f.parts ? `<small>${t('Избранное ·')} ` + (f.parts === 1 ? t('целый файл') : plural(f.parts, t('часть ZIP'), t('части ZIP'), t('частей ZIP'))) + '</small>' : ''}</div>`,
    )
    .join('')}
  ${r.approx ? `<p>${t('Размер вложений в «Избранном» указан по данным Telegram Desktop и может быть округлён.')}</p>` : ''}
@@ -919,6 +957,54 @@ function transfer(action) {
       : btn('enqueue', t('В очередь'), '', 'primary', action),
   )
 }
+function inventory(rows) {
+  const files=rows.flatMap(r=>r.details)
+  const audited=files.filter(f=>f.receiptChecked).length
+  return '<p class="inventory">'+t('Сверено с «Избранным»')+' · <b>'+audited+' / '+files.length+'</b></p>'
+}
+function fileList(files) {
+  return '<div class="flow">'+files.map(f=>'<div class="file">'+esc(f.name)+'<small>'+
+    esc(bytes(f.size,2))+' · '+(f.receiptChecked?t('Сверено'):t('Без сверки'))+'</small></div>').join('')+'</div>'
+}
+function dayLocation(value) {
+  const [d, key] = value.split('|')
+  const rows=dayItems(d)
+  const options=storageOptions(rows,key,state.drives,state.jobs)
+  const title=({sd:t('Карта'),mac:'Mac',tg:'Telegram'})[key]+' · '+date(d,true)
+  const files=rows.flatMap(r=>r.details.filter(f=>options.some(l=>l==='staged' ?
+    stagedFor(r,state.jobs)[f.name] : f.places.includes(l))))
+  const desktop=key==='tg' && (state.telegram!=='ready'||files.some(f=>!f.remoteLive))
+  const labels=rows.flatMap(r=>r.details.flatMap(f=>f.attachments||[]))
+  const list=desktop && labels.length ? '<div class="flow">'+labels.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>' : fileList(files)
+  const audit=inventory(rows)+(files.some(f=>f.deliveryAudit) ?
+    '<p class="small">'+t('Сверены имена, размеры в Telegram, группы и доставка. Побайтовая проверка требует скачивания.')+'</p>':'')
+  if(!files.length) return dialog(title,audit+'<p>'+t('Здесь нет доступных файлов за этот день.')+'</p>')
+  const body=audit+list
+  if (desktop) return dialog(title,body+'<p>'+t('В режиме Desktop удали выбранные сообщения в самом «Избранном». Прямое удаление доступно после подключения Telegram API и обновления списка.')+'</p>',
+    btn('desktop',t('Открыть Telegram'),'tg','primary'))
+  const actions=options.map(l=>btn('planDay',t('Проверить удаление')+' · '+esc(loc(l)),'trash','danger',d+'|'+l)).join('')
+  dialog(title,body+'<p>'+t('Далее откроется список удаления. Другие хранилища останутся без изменений.')+'</p>',actions)
+}
+function restoreDay(d) {
+  const rows=dayItems(d)
+  const files=rows.flatMap(r=>r.details).filter(f=>f.remoteComplete)
+  const direct=state.telegram==='ready' && files.every(f=>f.remoteLive)
+  const size=sum(files)
+  const count=rows.reduce((n,r)=>n+r.details.length,0)
+  const required=direct ? size+Math.max(0,...files.filter(f=>f.parts>1).map(f=>f.size)) : size
+  const attachments=files.flatMap(f=>f.attachments||[])
+  const names=!direct && attachments.length ? '<div class="flow">'+attachments.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>' : fileList(files)
+  const space=required+536870912>state.mac.free
+  dialog(t('Скачать день')+' · '+date(d,true),
+    '<p><b>Telegram → ~/Downloads/DJI/'+esc(d)+'/</b></p>'+
+    '<p>'+t('Файлы')+' · '+files.length+' / '+count+' · '+bytes(size,2)+'<br>'+t('Свободно на Mac ·')+' '+bytes(state.mac.free,2)+'</p>'+
+    (files.length!==count?'<p class="warn">'+t('Часть файлов отсутствует в Telegram. В очередь попадут только полные комплекты частей.')+'</p>':'')+
+    (space?'<p class="warn">'+t('На весь день места не хватает. Загрузка остановится перед записью, которая не помещается.')+'</p>':'')+
+    '<p>'+(direct?t('DJI скачает файлы из «Избранного» через Telegram API.'):t('В Telegram Desktop скачай указанные вложения из «Избранного» в «Загрузки» или «Загрузки/Telegram Desktop». Для ZIP потребуется место и под части, и под видео.'))+'</p>'+
+    '<p>'+t('Все части ZIP соберутся автоматически. Исходные вложения и существующие файлы останутся на месте.')+'</p>'+names,
+    btn('startDay',direct?t('Скачать день'):t('Ждать файлы и распаковать'),'download','primary',d))
+}
+
 function chooseRemoval() {
   const places = unique(selected().flatMap((r) => Object.keys(r.states)))
   dialog(
@@ -947,13 +1033,13 @@ function review(last = false) {
   let locations = unique(plan.detail.map((f) => loc(f.loc)))
   dialog(
     last ? t('Подтверди удаление последней копии') : t('Удалить выбранные файлы?'),
-    `<p>${esc(locations.join(' · '))} · ${bytes(sum(plan.detail))}</p>
+    `<p>${plan.day ? date(plan.day,true)+' · ':''}${esc(locations.join(' · '))} · ${plan.detail.length} · ${bytes(sum(plan.detail))}</p>
  ${danger ? `<p class="warn">${t('Для')} ${plan.last.length} ${t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')}</p>` : ''}
  <div class="flow">${plan.detail
    .filter((x) => !last || plan.last.includes(x.name))
    .map(
      (f) =>
-       `<div class="file">${esc(f.name)}<small>${esc(f.path || t('Избранное ·') + ' ' + plural(f.count, t('вложение'), t('вложения'), t('вложений')))}</small></div>`,
+       `<div class="file">${esc(f.name)}<small>${esc(f.path || t('Избранное ·') + ' ' + plural(f.count, t('вложение'), t('вложения'), t('вложений')))}</small>${f.kept?.length?'<small>'+t('Останется')+' · '+esc(f.kept.map(loc).join(', '))+'</small>':''}</div>`,
    )
    .join('')}</div>
  ${last ? `<label>${t('Введи УДАЛИТЬ, чтобы подтвердить')}<input id="answer" autocomplete="off" spellcheck="false"></label>` : `<p>${t('Файлы будут удалены без корзины. Перед удалением приложение ещё раз проверит копии.')}</p>`}`,
@@ -990,6 +1076,25 @@ async function versions() {
   dialog(t('Версии DJI Transfer'),`<p>${t('На Mac')} ${esc(state.release)} · ${status}</p><p>${note}</p>${links}`,buttons)
 }
 async function doAction(a, v) {
+  if (a === 'dayLocation') return dayLocation(v)
+  if (a === 'restoreDay') return restoreDay(v)
+  if (a === 'startDay') {
+    const ids=dayItems(v).filter(r=>r.details.some(f=>f.remoteComplete)).map(r=>r.id)
+    await api('/add',{action:'dayrestore',ids})
+    modal.close()
+    await reload(true)
+    switchView('queue')
+    return
+  }
+  if (a === 'planDay') {
+    const [d,l]=v.split('|')
+    const rows=dayItems(d)
+    const ids=rows.filter(r=>l==='staged'?r.details.some(f=>stagedFor(r,state.jobs)[f.name]):r.states[l]).map(r=>r.id)
+    plan=await api('/plan',{locations:[l],ids})
+    plan.day=d
+    review()
+    return
+  }
   if (a === 'versions') return versions()
   if (a === 'update' || a === 'rollback') {
     await api('/switch', {op:a,version:v})
@@ -1243,6 +1348,27 @@ poll()
 function translationCatalog() {
   // Russian source labels map to English and Simplified Chinese. Keep user data separate.
   return new Map([
+    ["Сверены имена, размеры в Telegram, группы и доставка. Побайтовая проверка требует скачивания.", ["Checked names, displayed sizes, groups and delivery. A byte comparison requires downloading the attachments.", "已核对名称、Telegram 显示的大小、分组与送达状态。逐字节比对需要下载附件。"]],
+    ["Загрузки", ["Downloads", "下载"]],
+    ["Скачать день", ["Download day", "下载当天素材"]],
+    ["Сверено с «Избранным»", ["Checked against Saved Messages", "已与收藏夹核对"]],
+    ["Без сверки", ["Not checked", "尚未核对"]],
+    ["Здесь нет доступных файлов за этот день.", ["No files are available here for this day.", "此位置没有当天的可用文件。"]],
+    ["В режиме Desktop удали выбранные сообщения в самом «Избранном». Прямое удаление доступно после подключения Telegram API и обновления списка.", ["In Desktop mode, remove selected messages in Saved Messages. To delete here, connect the Telegram API and refresh the index.", "桌面模式下，请在收藏夹中删除所选消息。连接 Telegram API 并刷新索引后可在此处删除。"]],
+    ["Проверить удаление", ["Review deletion", "查看删除清单"]],
+    ["Далее откроется список удаления. Другие хранилища останутся без изменений.", ["Review the exact files before confirming. Other locations will stay unchanged.", "确认前请查看要删除的文件。其他位置的副本将保持不变。"]],
+    ["Часть файлов отсутствует в Telegram. В очередь попадут только полные комплекты частей.", ["Some files are missing from Telegram. Only complete sets of parts will enter the queue.", "Telegram 中缺少部分文件。仅分卷完整的文件会加入队列。"]],
+    ["На весь день места не хватает. Загрузка остановится перед записью, которая не помещается.", ["The full day will not fit. The queue will pause before a recording exceeds the available space.", "空间不足以保存全天素材。队列会在遇到空间不足的记录前暂停。"]],
+    ["DJI скачает файлы из «Избранного» через Telegram API.", ["DJI will download the files from Saved Messages via the Telegram API.", "DJI 将通过 Telegram API 从收藏夹下载文件。"]],
+    ["В Telegram Desktop скачай указанные вложения из «Избранного» в «Загрузки» или «Загрузки/Telegram Desktop». Для ZIP потребуется место и под части, и под видео.", ["In Telegram Desktop, download the listed attachments from Saved Messages to Downloads or Downloads/Telegram Desktop. Allow space for both ZIP volumes and the video.", "在 Telegram 桌面版中，将列出的收藏夹附件下载到“下载”或“下载/Telegram Desktop”。请为 ZIP 分卷和还原后的视频留出空间。"]],
+    ["Все части ZIP соберутся автоматически. Исходные вложения и существующие файлы останутся на месте.", ["ZIP parts will be reassembled automatically. Downloaded attachments and existing files will be preserved.", "ZIP 分卷将自动合并解压。下载的附件和已有文件会保留。"]],
+    ["Ждать файлы и распаковать", ["Watch and extract", "等待并自动解压"]],
+    ["Останется", ["Remaining copies", "保留位置"]],
+    ["Нет сверенных временных копий", ["No checked temporary copies", "没有已核对的临时副本"]],
+    ["Выбери один день", ["Choose one day", "请选择一天"]],
+    ["Сначала заверши очередь", ["Finish the queue first", "请先完成队列"]],
+    ["Проверь папку временных файлов", ["Check the staging folder", "请检查临时文件夹"]],
+    ["Выбери одно хранилище", ["Choose one location", "请选择一个位置"]],
     ["ГБ", ["GB", "GB"]],
     ["МБ", ["MB", "MB"]],
     ["КБ", ["KB", "KB"]],

@@ -254,6 +254,13 @@ class Library:
                         add(p, "work", name)
                 except (OSError, ValueError):
                     continue
+            for path, saved in self.data.get("exports", {}).items():
+                p = Path(path)
+                try:
+                    if sig(p) == saved["sig"] and p.name == saved["name"]:
+                        add(p, "export", p.name, saved["day"])
+                except (OSError, ValueError):
+                    continue
             drives = {}
             try:
                 connected = self.find()
@@ -410,6 +417,12 @@ class Library:
                         size=size(v),
                         places=list(v),
                         remoteComplete=bool(v.get("tg", {}).get("complete")),
+                        deliveryAudit=any(p.get("desktopAuditedAt") for p in v.get("tg",{}).get("parts",[])),
+                        receiptChecked=bool(v.get("tg",{}).get("complete") and
+                            (v["tg"].get("verified") or all(
+                                p.get("desktopAuditedAt") or p.get("desktopVerified") for p in v["tg"]["parts"]))),
+                        remoteLive=bool(v.get("tg", {}).get("live")),
+                        attachments=[part["name"] for part in v.get("tg",{}).get("parts",[])],
                         parts=len(v.get("tg", {}).get("parts", [])),
                         paths={l: f["path"] for l, f in v.items() if f.get("path")},
                     )

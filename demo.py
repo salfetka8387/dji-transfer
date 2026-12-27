@@ -24,12 +24,12 @@ def example():
         size = 8_000_000 if photo else 9 * GB
         name = stem + "." + ext
         locations = list(states)
-        details = [dict(name=name, places=locations, paths={}, remoteComplete="tg" in states,
+        details = [dict(name=name, places=locations, paths={}, remoteComplete="tg" in states, receiptChecked="tg" in states,
                         parts=3 if "tg" in states and not photo else int("tg" in states),
                         size=size if photo else size - 250_000_000)]
         if not photo:
             details.append(dict(name=stem+".LRF", places=locations, paths={}, size=250_000_000,
-                                remoteComplete="tg" in states, parts=int("tg" in states)))
+                                remoteComplete="tg" in states, receiptChecked="tg" in states, parts=int("tg" in states)))
         items.append(dict(id=str(i), day=day, name=name, trip="North Coast", details=details,
                           size=size, typ=ext, photo=photo, states=states, new=i>=21,
                           canUpload="mac" in states, canRestore="tg" in states))
