@@ -92,6 +92,12 @@ The upper stage tracks card reads. The lower stage tracks Telegram reads. For or
 [Read the status guide](docs/WORKFLOW.md)
 </details>
 
+## After an interruption
+
+If a queue warning appears, check free space and write access on your Mac. Leave DJI Transfer open while it retries the journal write. A command that returned an error may need to be submitted again. Check the queue first.
+
+If you unplug the camera during a long recording’s upload, the job can finish preparing the album from its own verified Mac copies. Keep the camera connected until all required files, including sidecars, are on the Mac. Telegram Desktop still needs a delivery check for every group.
+
 ## Try it without a camera
 
 ```sh

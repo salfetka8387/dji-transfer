@@ -59,6 +59,49 @@ class Releases(unittest.TestCase):
             self.assertEqual(manage.CURRENT.resolve(), a)
             self.assertEqual(boot.call_args.args,(a,))
 
+    def test_failed_activation_or_boot_keeps_previous_build(self):
+        a, b, c = [self.build("v0.2." + str(i)) for i in (1,2,3)]
+        manage.activate(a)
+        manage.activate(b)
+        for fail_early in (True, False):
+            with self.subTest(early=fail_early), patch.object(manage, 'running', return_value=True), patch.object(
+                    manage, 'stop'), patch.object(manage, 'boot') as boot, patch.object(
+                    manage, 'activate', wraps=manage.activate) as activate:
+                if fail_early:
+                    activate.side_effect = OSError("disk full")
+                else:
+                    boot.side_effect = [OSError("launch"),None]
+                with self.assertRaises(OSError):
+                    manage.switch(c)
+                boot.assert_called_with(b)
+                self.assertEqual(manage.CURRENT.resolve(),b)
+                self.assertEqual(manage.PREVIOUS.resolve(),a)
+
+    def test_update_waits_for_durable_queue(self):
+        engine = SimpleNamespace(deleting=False,active=None,dirty=True,tg=SimpleNamespace(
+            pending=None,gate=Mock(locked=lambda:False)),jobs=[{"state":"done"}])
+        with self.assertRaises(ValueError):
+            manage.require_idle(engine)
+
+    def test_interrupted_update_keeps_damaged_build_for_inspection(self):
+        tag = "v0.3.1"
+        damaged = self.build(tag)
+        (damaged/".installing").write_text(tag)
+        (damaged/"note").write_text("keep")
+        with patch.object(manage,"releases",return_value={tag:"a"*40}), patch.object(
+                manage,"checkout"), patch("manage.subprocess.run"):
+            with self.assertRaises(ValueError):
+                manage.prepare(tag, offline=True)
+            result = manage.prepare(tag)
+            self.assertEqual(result,damaged)
+            self.assertFalse((result/".installing").exists())
+            self.assertEqual(next(self.builds.glob(".incomplete-*/note")).read_text(), "keep")
+            manage.activate(result)
+            (result/".installing").write_text(tag)
+            with self.assertRaises(ValueError):
+                manage.prepare(tag)
+            self.assertTrue(result.is_dir())
+
     def test_failed_fetch_leaves_installed_version(self):
         a = self.build("v0.1.3")
         manage.activate(a)

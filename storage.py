@@ -32,15 +32,40 @@ def load(path, fallback=None):
     return json.loads(path.read_text()) if path.exists() else fallback
 
 
-def save(path, data):
-    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
+def save(path, data, *, unchanged=None):
+    encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+    digest = hashlib.sha256(encoded).digest()
+    if unchanged and digest == unchanged[0]:
         try:
-            json.dump(data, f, ensure_ascii=False)
+            st = path.lstat()
+            if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns) == unchanged[1]:
+                return unchanged
+        except FileNotFoundError:
+            pass
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        try:
+            f.write(encoded)
             f.flush()
             os.fsync(f.fileno())
             os.replace(f.name, path)
+            try:
+                st = os.fstat(f.fileno())
+                identity = st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+            except OSError:
+                identity = None
         finally:
             Path(f.name).unlink(missing_ok=True)
+    # Some filesystems do not support directory fsync. Once the replacement
+    # succeeded, reporting a failed transaction would diverge from disk.
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError:
+        pass
+    return digest, identity
 
 
 def key(obj):
@@ -107,31 +132,47 @@ def storage(path):
 
 
 def mounts():
-    return sorted(
-        (str(p), p.stat().st_dev)
-        for p in Path("/Volumes").iterdir()
-        if not p.is_symlink() and not p.name.startswith(".") and p.name != "Recovery"
-    )
+    result = []
+    for p in Path("/Volumes").iterdir():
+        try:
+            if not p.is_symlink() and not p.name.startswith(".") and p.name != "Recovery":
+                result.append((str(p), p.stat().st_dev))
+        except OSError:
+            # A volume can disappear after enumeration.
+            continue
+    return sorted(result)
 
 
 _disk_cache = {}
 
 
-def cards():
+def cards(warnings=None):
     disks = {}
+    seen = set()
     for name, dev in mounts():
         p = Path(name)
-        if not (p / "DCIM").is_dir() or (p / "DCIM").is_symlink():
-            continue
-        token = (name, dev, p.stat().st_ino, p.stat().st_ctime_ns)
-        if token not in _disk_cache:
-            raw = subprocess.check_output(["/usr/sbin/diskutil", "info", "-plist", name], timeout=18)
-            _disk_cache[token] = plistlib.loads(raw)
-        info = _disk_cache[token]
-        if info.get("Internal") is not False:
-            continue
-        ident = info.get("VolumeUUID") or info.get("DiskUUID") or [name, dev]
-        disks["sd" + key(ident)] = p
+        try:
+            if not (p / "DCIM").is_dir() or (p / "DCIM").is_symlink():
+                continue
+            stamp = p.stat()
+            token = (name, dev, stamp.st_ino, stamp.st_ctime_ns)
+            seen.add(token)
+            info = _disk_cache.get(token)
+            if info is None:
+                raw = subprocess.check_output(["/usr/sbin/diskutil", "info", "-plist", name], timeout=18)
+                info = plistlib.loads(raw)
+                if not isinstance(info, dict):
+                    raise ValueError("Invalid disk information")
+                _disk_cache[token] = info
+            if info.get("Internal") is not False:
+                continue
+            ident = info.get("VolumeUUID") or info.get("DiskUUID") or [name, dev]
+            disks["sd" + key(ident)] = p
+        except (OSError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError):
+            if warnings is not None:
+                warnings.append("Проверка карты · " + p.name)
+    for token in set(_disk_cache) - seen:
+        _disk_cache.pop(token, None)
     return disks
 
 
@@ -155,9 +196,13 @@ def remote_groups(docs):
         if valid(original):
             result[(filedate(original, d["day"]), original)].append(d)
     for (day, n), items in result.items():
-        parts = sorted(items, key=lambda d: d["name"])
-        numbers = [int(PART.fullmatch(p["name"])[2]) if PART.fullmatch(p["name"]) else 0 for p in parts]
-        full = numbers == [0] or (
+        def number(doc):
+            match = PART.fullmatch(doc["name"])
+            return int(match[2]) if match else 0
+
+        parts = sorted(items, key=number)
+        numbers = [number(p) for p in parts]
+        full = (numbers == [0] and not PART.fullmatch(parts[0]["name"])) or (
             len(numbers) > 1
             and numbers == list(range(1, len(parts) + 1))
             and all(p["size"] == parts[0]["size"] for p in parts[:-1])
@@ -194,11 +239,21 @@ class Library:
         self.base, self.root, self.find = base, root, find
         self.lock = threading.RLock()
         self.db = base / "library.json"
-        self.data = load(self.db, load(base / "import.json", {}))
+        self._saved = None
+        self.data = load(self.db) if self.db.exists() else load(base / "import.json", {})
         for k, v in dict(remote=[], work={}, trips={}, estimates={}, offline={}).items():
             self.data.setdefault(k, v)
-        seed = load(base / "import.json", {})
-        names = {p["name"]: p["size"] for p in seed.get("remote", [])}
+        seed = {}
+        if self.db.exists() and any(not d.get("id") and not d.get("sha") for d in self.data["remote"]):
+            # Only legacy estimates use this optional import. The live catalog is authoritative.
+            try:
+                candidate = load(base / "import.json", {})
+                if isinstance(candidate, dict) and isinstance(candidate.get("remote"), list):
+                    seed = candidate
+            except (OSError, ValueError):
+                pass
+        names = {p["name"]: p["size"] for p in seed.get("remote", [])
+                 if isinstance(p, dict) and isinstance(p.get("name"), str) and type(p.get("size")) is int}
         for doc in self.data["remote"]:
             if not doc.get("id") and not doc.get("sha") and doc["name"] in names:
                 doc["size"] = names[doc["name"]]
@@ -217,6 +272,29 @@ class Library:
             self.data.setdefault("copyProofs", {})[str(path)] = [loc, stamp, sha]
             self.commit()
 
+    def installed(self, ident, loc, path, proof, source=None):
+        """Publish just this installed file and both snapshot proofs in one journal write."""
+        sha, stamp = proof
+        with self.lock:
+            r = self.rows[ident]
+            versions = r["files"][path.name]
+            need(not r.get("conflict") and sig(path) == stamp, "Файл изменился во время проверки")
+            existing = versions.get(loc)
+            need(not existing or existing.get("path") == str(path), "На Mac появилась другая копия. Обнови выбор.")
+            need(all(other["size"] == stamp[2] for place, other in versions.items()
+                     if other.get("path") and place != loc and not other.get("offline")),
+                 "Обнаружены разные файлы с одним именем. Разреши конфликт в Finder.")
+            proofs = {str(path): [loc, stamp, sha]}
+            if source:
+                origin, f = source
+                proofs[str(check(f))] = [origin, f["sig"], sha]
+            if loc == "export":
+                self.data.setdefault("exports", {})[str(path)] = dict(sig=stamp, name=path.name, day=r["day"])
+            self.data.setdefault("copyProofs", {}).update(proofs)
+            self.commit()
+            versions[loc] = dict(path=str(path), sig=stamp, size=stamp[2])
+            return key(versions[loc])
+
     def known_sha(self, loc, f):
         with self.lock:
             stored = self.data.get("copyProofs", {}).get(f["path"]) or self.ordered_proofs.get(f["path"])
@@ -231,7 +309,7 @@ class Library:
         )
 
     def commit(self):
-        save(self.db, self.data)
+        self._saved = save(self.db, self.data, unchanged=self._saved)
 
     def allocate(self, days):
         trips = self.data["trips"]
@@ -249,18 +327,44 @@ class Library:
                 else "Поездка " + d[8:] + "." + d[5:7] + "." + d[:4]
             )
 
+    def grouped_remote(self, docs):
+        receipts = self.data.get("receipts", {})
+        for day, n, f in remote_groups(docs):
+            f["verified"] = bool(
+                f["sha"] and f["complete"] and f["live"]
+                and all(receipts.get(str(p["id"])) == key(p) for p in f["parts"])
+            )
+            yield day, n, f
+
+    def index_delivery(self, ident, docs):
+        """Use the same grouping and proof rules as a scan, without reading the card."""
+        with self.lock:
+            row = self.rows[ident]
+            groups = list(self.grouped_remote(docs))
+            need(groups and all(day == row["day"] and n in row["files"] and f["complete"]
+                                for day, n, f in groups), "Не все вложения отправлены")
+            for _, name, remote in groups:
+                row["files"][name]["tg"] = remote
+
     def scan(self):
+        # diskutil can be slow on a failing volume. Keep the last complete
+        # snapshot available to the dashboard during the probe.
+        errors = []
+        try:
+            connected = cards(errors) if self.find is cards else self.find()
+        except Exception as e:
+            connected = {}
+            errors.append("Проверка карты · " + str(e))
         with self.lock:
             out = {}
-            errors = []
 
             def row(day, name):
                 stem = Path(name).stem
                 ident = key([day, stem])
                 return out.setdefault(ident, dict(id=ident, stem=stem, day=day, files={}))
 
-            def add(path, loc, name=None, date=None):
-                s = sig(path)
+            def add(path, loc, name=None, date=None, stamp=None):
+                s = stamp or sig(path)
                 n = name or path.name
                 day = filedate(n, date or dt.date.fromtimestamp(s[3] / 1e9).isoformat())
                 r = row(day, n)
@@ -293,11 +397,6 @@ class Library:
                 except (OSError, ValueError):
                     continue
             drives = {}
-            try:
-                connected = self.find()
-            except Exception as e:
-                connected = {}
-                errors.append("Проверка карты · " + str(e))
             for loc, p in connected.items():
                 try:
                     files = list(local_files(p / "DCIM"))
@@ -310,9 +409,10 @@ class Library:
                         or loc in self.data["offline"]
                     ):
                         continue
-                    for path in files:
-                        add(path, loc)
+                    snapshots = [(path, sig(path)) for path in files]
                     drives[loc] = dict(name=p.name, **storage(p))
+                    for path, stamp in snapshots:
+                        add(path, loc, stamp=stamp)
                     self.data["offline"][loc] = {
                         "name": p.name,
                         "items": [
@@ -326,7 +426,7 @@ class Library:
                     errors.append(
                         f"Нет доступа к {p.name}. В настройках macOS разреши Терминалу доступ к съёмным томам в разделе «Конфиденциальность и безопасность» → «Файлы и папки»."
                     )
-                except OSError as e:
+                except (OSError, ValueError) as e:
                     errors.append(str(e))
             for loc, d in self.data["offline"].items():
                 if loc in drives:
@@ -335,13 +435,7 @@ class Library:
                     row(day, n)["files"].setdefault(n, {})[loc] = dict(
                         size=size, offline=True, volume=d["name"]
                     )
-            for day, n, f in remote_groups(self.data["remote"]):
-                f["verified"] = bool(
-                    f["sha"]
-                    and f["complete"]
-                    and f["live"]
-                    and all(self.data.get("receipts", {}).get(str(p["id"])) == key(p) for p in f["parts"])
-                )
+            for day, n, f in self.grouped_remote(self.data["remote"]):
                 row(day, n)["files"].setdefault(n, {})["tg"] = f
             self.allocate([r["day"] for r in out.values()])
             for r in out.values():
@@ -442,6 +536,7 @@ class Library:
                     and not any(present(n, l) for l in ["mac", "work", "export", "tg"])
                     for n in fs
                 )
+                checked = {n: self.bound(v) for n, v in fs.items() if receipt_checked(v)}
                 detail = [
                     dict(
                         name=n,
@@ -449,8 +544,8 @@ class Library:
                         places=list(v),
                         remoteComplete=bool(v.get("tg", {}).get("complete")),
                         deliveryAudit=any(p.get("desktopAuditedAt") for p in v.get("tg",{}).get("parts",[])),
-                        receiptChecked=receipt_checked(v) and self.bound(v),
-                        snapshotMismatch=receipt_checked(v) and not self.bound(v),
+                        receiptChecked=checked.get(n, False),
+                        snapshotMismatch=checked.get(n) is False,
                         remoteLive=bool(v.get("tg", {}).get("live")),
                         attachments=[part["name"] for part in v.get("tg",{}).get("parts",[])],
                         parts=len(v.get("tg", {}).get("parts", [])),

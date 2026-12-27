@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 2026-12-28 · Faster imports and safer recovery <!-- release: resilient-transfers -->
+
+- Batch imports update each file in the catalog as it arrives. A final scan reconciles the library. Unchanged scans avoid rewriting the catalog. A failed volume probe no longer hides other cards.
+- If the Mac cannot save the queue, the worker waits and retries the write. A failed queue command leaves the previous state intact. Updates and removal wait for the journal.
+- Resume a split album after disconnecting the camera when the job already has a verified Mac copy of every required file. Telegram Desktop keeps its delivery checks. The optional API reuses verified parts only after checking the live messages.
+- Restore interrupted downloads from validated data. An older split ZIP can resume with a matching local checkpoint and manifest. Unverified standalone downloads restart. Oversized responses, replaced files and linked temporary paths are rejected.
+- Recover from a stalled dashboard request and invalid progress samples. A failed update preserves the rollback target. The installer can rebuild an interrupted installation.
+- No catalog migration is required. Finish pending groups and wait for queue warnings to clear before updating or rolling back. Older builds lack these recovery checks.
+
 ## 2026-12-28 · Release notes in three languages <!-- release: multilingual-notes -->
 
 - Read the project overview, the full change history and new GitHub release notes in English, Russian or Simplified Chinese.

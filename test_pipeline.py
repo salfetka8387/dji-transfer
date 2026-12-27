@@ -541,6 +541,72 @@ class PipelineTests(unittest.TestCase):
         self.run_worker()
         self.assertFalse(self.lib.view()["items"][0]["new"])
 
+    def test_detach_after_staging_and_resume_large_album(self):
+        with patch.object(pipeline,"LIMIT",18000):
+            self.add("archive",self.first)
+            self.run_worker("send")
+            self.submit()
+            self.card.rename(self.root/"disconnected")
+            self.lib.scan()
+            self.e = Engine(self.lib)
+            self.job = self.e.jobs[0]
+            self.run_worker("send")
+            self.assertEqual([len(g) for g in self.batches],[10,2])
+            self.submit()
+            for _ in range(2):
+                self.run_worker("send")
+                self.audit()
+            self.run_worker()
+            self.assertEqual(len(self.job["done"]),2)
+            self.assertTrue(all(d["receiptChecked"] for d in self.lib.view()["items"][0]["details"]))
+
+    def test_modified_staged_original_cannot_replace_card(self):
+        with patch.object(pipeline,"LIMIT",18000):
+            self.add("archive",self.first)
+            self.run_worker("send")
+            self.submit()
+            self.card.rename(self.root/"disconnected")
+            next(self.lib.root.rglob("*.MP4")).write_bytes(b"modified")
+            self.lib.scan()
+            with self.assertRaises(ValueError):
+                asyncio.run(self.e.run(self.job))
+            self.assertEqual(len(self.batches),1)
+
+    def test_failed_staging_copy_can_be_retried(self):
+        j = self.add("archive",self.first)
+        def interrupted(source, dest):
+            dest.write_bytes(b"short")
+            raise OSError("no space")
+        with patch.object(shutil, "copyfile", side_effect=interrupted), self.assertRaises(OSError):
+            asyncio.run(self.e.run(j))
+        self.assertFalse(self.batches)
+        self.assertFalse(list(pipeline.desk_folder(self.e,j).glob("*.LRF")))
+        self.run_worker("send")
+        self.assertEqual(len(self.batches),1)
+
+    def test_failed_audit_write_restores_waiting_packet(self):
+        j = self.add("archive", self.first)
+        self.run_worker("send")
+        packet = j["wait"]["packet"]
+        self.e.observed.add(packet)
+        with patch("transfers.save", side_effect=OSError("full")), self.assertRaises(OSError):
+            self.audit()
+        self.assertEqual(j["state"], "waiting")
+        self.assertIn(packet, self.e.observed)
+        self.assertNotIn("ack", j["outgoing"])
+        self.assertTrue(all(p.exists() for p in self.batches[0]))
+
+    def test_idle_probe_must_succeed_before_audit(self):
+        self.add("archive",self.first)
+        self.run_worker("send")
+        with patch.object(pipeline.subprocess, "run") as probe:
+            probe.return_value.stdout = b""
+            probe.return_value.stderr = b"probe failed"
+            probe.return_value.returncode = 1
+            with self.assertRaises(ValueError):
+                self.audit()
+        self.assertEqual(self.job["state"],"waiting")
+
     def test_many_volumes_can_be_queued_without_duplication(self):
         with patch.object(pipeline,"LIMIT",18000):
             j=self.add("archive",self.first)
@@ -577,6 +643,17 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(remote["details"][0]["receiptChecked"])
         with self.assertRaises(ValueError):
             self.e.plan([remote["id"]],["tg"],desktop_receipt=True)
+
+    def test_plan_survives_only_reordering_of_indexed_copies(self):
+        self.audited_upload()
+        files = self.lib.rows[self.first]["files"]
+        before = self.e.deletion([self.first], ["tg"], desktop_receipt=True)
+        for n, variants in list(files.items()):
+            files[n] = dict(reversed(list(variants.items())))
+        self.lib.rows[self.first]["files"] = dict(reversed(list(files.items())))
+        after = self.e.deletion([self.first], ["tg"], desktop_receipt=True)
+        self.assertEqual(before[:2],after[:2])
+        self.assertEqual(before[3:],after[3:])
 
     def test_desktop_report_requires_distinct_confirmation_and_only_retires_receipts(self):
         self.audited_upload()

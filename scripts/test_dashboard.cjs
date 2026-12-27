@@ -98,3 +98,46 @@ test('regular day bar counts transfer offsets separately from delivery',()=>{
   assert.match(html,/meter:0.625/)
   assert.equal((html.match(/1<small>\/2/g)||[]).length,2)
 })
+
+test('a hung state response times out, mutations are never retried',async()=>{
+  const requests = []
+  let timer, cleared = 0
+  const api = require('node:vm').runInNewContext(
+    source.slice(source.indexOf('async function api('), source.indexOf('function nav(')) + ';api',
+    {AbortController,token:'test',
+     setTimeout(callback,ms){assert.equal(ms,15000);timer=callback;return 1},
+     clearTimeout(){cleared++},
+     async fetch(path,options){
+       requests.push([path,options.method])
+       if(path==='/state' && requests.length===1) return {ok:true,json:()=>new Promise((_,reject)=>{
+         options.signal.addEventListener('abort',()=>reject(new Error('timeout')))
+       })}
+       if(options.method==='POST'){assert.equal(options.signal,undefined); throw Error('disconnected')}
+       return {ok:true,json:async()=>({ready:true})}
+     }}
+  )
+  const stalled=api('/state')
+  await new Promise(resolve=>setImmediate(resolve))
+  timer()
+  await assert.rejects(stalled,/timeout/)
+  assert.equal((await api('/state')).ready,true)
+  await assert.rejects(api('/delete',{token:'test'}),/disconnected/)
+  assert.equal(cleared,2)
+  assert.deepEqual(requests,[['/state','GET'],['/state','GET'],['/delete','POST']])
+})
+
+test('a late polling error cannot obscure a newer dashboard',async()=>{
+  let rejectOld
+  const notice = {textContent:''}
+  const reload = require('node:vm').runInNewContext(
+    'let pending=0,painted="",state;'+source.slice(source.indexOf('async function reload('),
+      source.indexOf('function dialog('))+';reload',
+    {api:()=>rejectOld?Promise.resolve({ready:false}):new Promise((_,reject)=>{rejectOld=reject}),
+     $:()=>notice,t:key=>key,render:()=>{}}
+  )
+  const old=reload()
+  await reload()
+  rejectOld(Error('late'))
+  await old
+  assert.equal(notice.textContent,'')
+})

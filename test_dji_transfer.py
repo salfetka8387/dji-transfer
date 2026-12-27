@@ -10,6 +10,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from telethon import types
 from telethon.client.downloads import DownloadMethods
@@ -149,6 +150,17 @@ class Offline(unittest.TestCase):
         j["state"] = "done"
         return j
 
+    def test_api_archive_index_matches_full_scan(self):
+        with patch.object(self.lib,"scan",wraps=self.lib.scan) as scans:
+            j = self.job("archive")
+            self.assertEqual(scans.call_count,1)  # initial API inventory only
+            self.assertEqual(j["done"],[0,1])
+        indexed = self.lib.rows
+        self.lib.scan()
+        self.assertEqual(indexed,self.lib.rows)
+        self.assertTrue(all(d["receiptChecked"] for d in self.lib.view()["items"][0]["details"]))
+        self.assertEqual(self.src.read_bytes(),self.raw)
+
     def test_copy_pair_recheck_no_automatic_removal(self):
         self.job("copy")
         self.assertEqual(self.src.read_bytes(), self.raw)
@@ -253,6 +265,29 @@ class Offline(unittest.TestCase):
         asyncio.run(other.run(other.jobs[0]))
         self.assertEqual(next(self.lib.root.rglob("*.OSV")).read_bytes(), self.raw)
 
+    def test_reuse_receipts_only_after_live_confirmation(self):
+        async def transfer():
+            args = self.saved, self.src.name, self.f, "2024-04-24", hashlib.sha256(self.raw).hexdigest(), noop
+            await self.tg.upload(*args)
+            with patch("cloud.split_zip", side_effect=AssertionError("rebuilding a delivered ZIP")), patch.object(
+                    self.saved,"iter_download",side_effect=AssertionError("duplicate download")):
+                await self.tg.upload(*args)
+                self.saved.replace(2)
+                with self.assertRaises(ValueError):
+                    await self.tg.upload(*args)
+        asyncio.run(transfer())
+
+    def test_partial_receipts_recheck_only_missing_part(self):
+        async def transfer():
+            args = self.saved, self.src.name, self.f, "2024-04-24", hashlib.sha256(self.raw).hexdigest(), noop
+            await self.tg.upload(*args)
+            del self.lib.data['receipts']['2']
+            with patch.object(self.saved,"iter_download",wraps=self.saved.iter_download) as stream:
+                await self.tg.upload(*args)
+                stream.assert_called_once()
+                self.assertEqual(stream.call_args.args[0].id,2)
+        asyncio.run(transfer())
+
     def test_roundtrip_multipart(self):
         n = self.src.name
         sha = hashlib.sha256(self.raw).hexdigest()
@@ -291,6 +326,17 @@ class Offline(unittest.TestCase):
         del self.saved.messages[2]
         asyncio.run(self.tg.sync(self.saved, noop))
         self.assertFalse(self.lib.rows[self.ident]["files"][self.src.name]["tg"]["complete"])
+
+    def test_short_delete_response_retains_local_receipt(self):
+        async def remove():
+            await self.tg.upload(self.saved,self.src.name,self.f,"2024-04-24",hashlib.sha256(self.raw).hexdigest(),noop)
+            docs = self.lib.data["remote"][:]
+            messages = await self.tg.fetch(self.saved,docs)
+            with patch.object(self.saved,"get_messages",side_effect=[messages,[]]):
+                with self.assertRaisesRegex(ValueError,"не подтвердил удаление"):
+                    await self.tg.remove(self.saved,docs)
+            self.assertEqual(self.lib.data["remote"],docs)
+        asyncio.run(remove())
 
     def test_raw_telegram_and_delete(self):
         self.job("copy")

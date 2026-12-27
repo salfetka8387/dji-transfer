@@ -14,6 +14,18 @@ class LiveTest(TestCase):
                 stdout='f4\no0x3000\nn/a\nf6\no0t250\nn/b\nf7\nn/c\n')):
             self.assertEqual(offsets(), {'/a':12288, '/b':250})
 
+    def test_invalid_offset_does_not_poison_next_document(self):
+        with patch('live_progress.subprocess.run', return_value=SimpleNamespace(
+                stdout='f1\no0tinvalid\nn/a\nf2\no0t300\nn/b\n')):
+            self.assertEqual(offsets(), {'/b':300})
+
+    def test_clock_rollback_resets_speed(self):
+        rate = Rate()
+        rate.update(100, 0)
+        rate.update(120, 100)
+        self.assertEqual(rate.update(90, 110), (0,0))
+        self.assertEqual(list(rate.history), [(90,110)])
+
     def test_intervals(self):
         rate = Rate()
         self.assertEqual(rate.update(0, 0), (0, 0))
@@ -156,6 +168,16 @@ class LiveTest(TestCase):
                 m.poll()
             self.assertEqual(m.data['telegram']['left'],2)
             self.assertFalse(m.data['records']['a']['localFiles'])
+            save(root/'offsets-progress.json',dict(job=cfg['job'],names=cfg['names'],
+                byDocument={'A.JPG':'bad'},history={'mac':[[]]},moved={}))
+            repaired = Monitor(base)
+            with patch('live_progress.offsets',return_value={}):
+                repaired.poll()
+            self.assertEqual(repaired.data['telegram']['left'],5)
+            save(base/'ordered-progress.json', dict(cfg,journal='../unrelated.json'))
+            with self.assertRaisesRegex(ValueError, 'Outside'):
+                Monitor(base).poll()
+            save(base/'ordered-progress.json', cfg)
             session.update(status='done',confirmed=['A.JPG'])
             save(root/'journal.json',session)
             with patch('live_progress.offsets',side_effect=AssertionError('must not read processes')):

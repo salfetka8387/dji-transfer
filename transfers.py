@@ -2,6 +2,9 @@
 
 import asyncio
 import contextlib
+import copy
+import re
+import stat
 import hashlib
 import os
 import secrets
@@ -78,6 +81,22 @@ def install(part, target, expected, pulse):
     return expected, current
 
 
+@contextlib.contextmanager
+def partial_file(path):
+    # A crash between link() and unlink() can leave two names for the finished
+    # file. Never truncate through that alias or follow a dangling symlink.
+    need(path.resolve() == path.absolute(), "Файл перемещён или заменён ссылкой")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
+             sig(path)[:2] == [info.st_dev, info.st_ino], "Файл перемещён или заменён ссылкой")
+        with os.fdopen(fd, "r+b", closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
 def copy_file(f, target, tmp, pulse):
     path = check(f)
     need(f["size"] > 0, "Пустой исходный файл")
@@ -87,12 +106,19 @@ def copy_file(f, target, tmp, pulse):
         need(sha == digest(target, pulse), "В медиатеке есть другой файл с таким именем")
         check(f)
         need(sig(target) == stamp, "Файл изменился во время проверки")
+        if tmp.exists() and sig(tmp) == stamp:
+            # Complete an interrupted link/unlink before recording the ctime.
+            tmp.unlink()
+            current = sig(target)
+            need(current[:4] == stamp[:4], "Файл изменился во время проверки")
+            stamp = current
         return sha, stamp
-    previous = sig(tmp)[2] if tmp.exists() else 0
-    space(target.parent, f["size"] - previous)
     h = hashlib.sha256()
-    with path.open("rb") as src, tmp.open("a+b") as dst:
-        dst.seek(0)
+    with path.open("rb") as src, partial_file(tmp) as dst:
+        previous = os.fstat(dst.fileno()).st_size
+        if previous > f["size"]:
+            dst.truncate(0)
+            previous = 0
         while src.tell() < previous:
             b = src.read(min(previous - src.tell(), CHUNK))
             if not b or dst.read(len(b)) != b:
@@ -103,6 +129,7 @@ def copy_file(f, target, tmp, pulse):
             h.update(b)
             pulse("Проверка сохранённой части", src.tell(), f["size"])
         dst.seek(0, 2)
+        space(target.parent, f["size"] - dst.tell())
         for b in iter(lambda: src.read(CHUNK), b""):
             dst.write(b)
             h.update(b)
@@ -115,10 +142,9 @@ def copy_file(f, target, tmp, pulse):
     return install(tmp, target, h.hexdigest(), pulse)
 
 
-def import_copy(lib, loc, source, target, tmp, pulse):
-    sha, stamp = copy_file(source, target, tmp, pulse)
-    lib.remember(loc, check(source), (sha, source["sig"]))
-    lib.remember("mac", target, (sha, stamp))
+def import_copy(lib, ident, loc, source, target, tmp, pulse):
+    proof = copy_file(source, target, tmp, pulse)
+    return lib.installed(ident, "mac", target, proof, (loc, source))
 
 
 def upload_digest(lib, versions, source, pulse):
@@ -159,37 +185,73 @@ def unpack(path, n, out, sha, pulse, length=None):
     return h.hexdigest()
 
 
+@contextlib.contextmanager
+def download_file(tmp, docs, zipped):
+    # Legacy split archives lack per-volume digests. Bind interrupted work
+    # to this exact manifest and inode. ZIP CRC is still checked on extraction.
+    legacy = zipped and not any(d.get("partsha") for d in docs)
+    checkpoint = tmp.with_suffix(".resume")
+    with partial_file(tmp) as out:
+        if not legacy:
+            yield out, False
+            return
+        manifest = key(docs)
+        saved = None
+        with contextlib.suppress(OSError, ValueError):
+            if checkpoint.exists():
+                sig(checkpoint)
+                saved = load(checkpoint)
+        if saved != [manifest, sig(tmp)]:
+            out.truncate(0)
+        try:
+            yield out, True
+        except Exception:
+            with contextlib.suppress(OSError, ValueError):
+                out.flush()
+                os.fsync(out.fileno())
+                save(checkpoint, [manifest, sig(tmp)])
+            raise
+        checkpoint.unlink(missing_ok=True)
+
+
 async def download(cloud, client, n, f, target, tmp, pulse):
     need(f["live"] and f["complete"], "Не все части доступны. Обнови Telegram.")
     docs = f["parts"]
+    need(docs and all(d["size"] > 0 for d in docs), "Не все части доступны. Обнови Telegram.")
     msgs = await cloud.fetch(client, docs)
+    need(len(msgs) == len(docs), "Не все части доступны. Обнови Telegram.")
     zipped = bool(PART.fullmatch(docs[0]["name"]))
     length = sum(d["size"] for d in docs)
-    prev = sig(tmp)[2] if tmp.exists() else 0
-    space(target.parent, length - prev + (f["size"] if zipped else 0))
+    need(zipped or len(docs) == 1, "Не все части доступны. Обнови Telegram.")
     start = 0
-    with tmp.open("a+b") as out:
+    with download_file(tmp, docs, zipped) as (out, legacy_zip):
+        prev = min(length, os.fstat(out.fileno()).st_size)
+        out.truncate(prev)
+        space(target.parent, length - prev + (f["size"] if zipped else 0))
         for d, m in zip(docs, msgs):
             h = hashlib.sha256()
-            count = max(0, min(d["size"], prev - start))
+            expected = d.get("partsha") or (not zipped and f.get("sha"))
+            count = max(0, min(d["size"], prev - start)) if expected or legacy_zip else 0
             if count < d["size"]:
                 count = count // 524288 * 524288
             out.seek(start)
-            while out.tell() < start + count:
+            while expected and out.tell() < start + count:
                 b = out.read(min(CHUNK, start + count - out.tell()))
                 need(b, "Обрыв временной копии")
                 h.update(b)
                 pulse("Проверка сохранённой части", out.tell(), length)
             if count < d["size"]:
                 out.truncate(start + count)
+                prev = start + count
                 out.seek(0, 2)
                 async for b in client.iter_download(m, offset=count, request_size=524288):
+                    need(b and count + len(b) <= d["size"], "Не удалось скачать вложение полностью")
                     h.update(b)
                     out.write(b)
                     count += len(b)
                     pulse("Загрузка из Telegram", start + count, length)
             need(count == d["size"], "Не удалось скачать вложение полностью")
-            if d.get("partsha") and d["partsha"] != h.hexdigest():
+            if expected and expected != h.hexdigest():
                 out.truncate(start)
                 raise ValueError("Повреждена часть архива. Повтори задачу.")
             start += count
@@ -263,6 +325,8 @@ class Engine:
         self.wake = threading.Event()
         self.file = lib.base / "jobs.json"
         self.jobs = load(self.file, [])
+        self.dirty = False
+        self.pending_cleanup = []
         from live_progress import ordered_proofs
         lib.ordered_proofs = ordered_proofs(lib.base, self.jobs)
         self.tokens = {}
@@ -279,13 +343,21 @@ class Engine:
                 j.update(state=j.pop("stop", None) or "queued", stage="Возобновление")
                 if j["state"] == "cancelled":
                     self.cleanup(j)
-        for p in lib.base.glob(".upload-*"):
-            if p.is_file() and not p.is_symlink():
-                p.unlink()
+        for p in lib.base.glob(".upload-dji-zip-*"):
+            with contextlib.suppress(OSError):
+                if re.fullmatch(r"\.upload-dji-zip-[a-z0-9_]{8}", p.name) and not p.is_symlink() and p.is_file():
+                    p.unlink()
 
     def persist(self):
         with self.lock:
-            save(self.file, self.jobs)
+            try:
+                save(self.file, self.jobs)
+            except OSError:
+                self.dirty = True
+                raise
+            self.dirty = False
+            while self.pending_cleanup:
+                self.cleanup(self.pending_cleanup.pop())
 
     def start(self):
         threading.Thread(target=self.loop, daemon=True).start()
@@ -357,7 +429,7 @@ class Engine:
     def view(self):
         with self.lock:
             return dict(
-                jobs=[
+                jobs=copy.deepcopy([
                     ({
                         k: v
                         for k, v in j.items()
@@ -376,9 +448,10 @@ class Engine:
                         )
                     } | pipeline.job_progress(j, self.readings.get(j["id"])))
                     for j in reversed(self.jobs)
-                ],
+                ]),
                 telegram=self.tg.status,
                 tgError=self.tg.error,
+                queueError="Не удалось сохранить очередь. Проверь место на Mac. Запись повторится автоматически." if self.dirty else "",
                 deleting=self.deleting,
                 removal=dict(self.removal) if self.removal else None,
             )
@@ -496,27 +569,75 @@ class Engine:
                      and any(e[2] == "tg" for e in entries), "Проверь источник загрузки.")
                 self.assist[j["id"]] = "download"
             self.jobs.append(j)
-            self.persist()
+            try:
+                self.persist()
+            except Exception:
+                self.jobs.pop()
+                self.assist.pop(j["id"], None)
+                raise
             self.wake.set()
             return j["id"]
 
     def cleanup(self, j):
         if j.get("submittedGroups") or j.get("outgoing", {}).get("submitted"):
             return
-        for p in self.temp.glob(j["id"] + "-*"):
-            if p.is_file():
-                p.unlink()
-            elif p.name == j["id"] + "-send" and not p.is_symlink():
-                # The user can open this directory in Finder. Never discard unrelated files.
-                for name, stamp in j.get("prepared", {}).items():
-                    with contextlib.suppress(OSError, ValueError):
-                        if Path(name).name == name and sig(p / name)[:4] == stamp:
-                            (p / name).unlink()
-                with contextlib.suppress(OSError):
-                    p.rmdir()
+        # Only touch generated paths. Finder may contain unrelated files even
+        # inside the staging directory. Cleanup errors cannot stop the worker.
+        if not re.fullmatch("[0-9a-f]{32}", j["id"]):
+            return
+        for index in range(len(j["entries"])):
+            for ext in ("part", "original", "resume"):
+                part = self.temp / f'{j["id"]}-{index}.{ext}'
+                with contextlib.suppress(OSError, ValueError):
+                    if part.exists():
+                        sig(part)
+                        part.unlink()
+        send = self.temp / (j["id"] + "-send")
+        try:
+            if send.is_symlink() or not send.is_dir():
+                return
+        except OSError:
+            return
+        for name, stamp in j.get("prepared", {}).items():
+            with contextlib.suppress(OSError, ValueError):
+                if Path(name).name == name and sig(send / name)[:4] == stamp:
+                    (send / name).unlink()
+        with contextlib.suppress(OSError):
+            send.rmdir()
+
+    @contextlib.contextmanager
+    def edit_queue(self, ident, op):
+        """Rollback an uncommitted user action, keeping worker references alive."""
+        jobs, assist, observed = self.jobs, self.assist.copy(), self.observed.copy()
+        job = next((j for j in jobs if j["id"] == ident), None)
+        hidden = [(j, j.get("hidden")) for j in jobs] if op == "clear" else []
+        running = job and job["state"] == "running"
+        previous = job.get("stop") if running else copy.deepcopy(job)
+        try:
+            yield
+            self.persist()
+        except Exception:
+            self.jobs, self.assist, self.observed = jobs, assist, observed
+            for j, flag in hidden:
+                if flag is None:
+                    j.pop("hidden", None)
+                else:
+                    j["hidden"] = flag
+            if job and op != "clear":
+                if not running:
+                    job.clear()
+                    job.update(previous)
+                elif previous is None:
+                    job.pop("stop", None)
+                else:
+                    job["stop"] = previous
+            raise
+        if op == "cancel" and not running:
+            self.cleanup(job)
+        self.wake.set()
 
     def control(self, ident, op, packet=None):
-        with self.lock:
+        with self.lock, self.edit_queue(ident, op):
             if op == "clear":
                 # A cleared transfer can still own temporary copies. Keep its
                 # manifest for location counts and explicit cleanup.
@@ -585,12 +706,8 @@ class Engine:
                         j["stop"] = stop
                     else:
                         j.update(state=stop)
-                        if op == "cancel" and not j.get("outgoing",{}).get("submitted"):
-                            self.cleanup(j)
                 else:
                     raise ValueError("Статус задачи изменился")
-            self.persist()
-            self.wake.set()
 
     def inbox_ready(self):
         with self.lock:
@@ -631,11 +748,17 @@ class Engine:
         while True:
             self.wake.wait(1)
             self.wake.clear()
+            with self.lock:
+                if self.dirty is True:
+                    try:
+                        self.persist()
+                    except OSError:
+                        continue
             if time.monotonic() >= next_probe:
                 self.inbox_ready()
                 next_probe = time.monotonic() + 5
             with self.lock:
-                if self.deleting or not self.lib.ready:
+                if self.deleting or self.dirty is True or not self.lib.ready:
                     continue
                 sending = any(
                     (x.get("outgoing") or x.get("submittedGroups")) and x["state"] in ("waiting", "paused", "error") for x in self.jobs
@@ -658,7 +781,13 @@ class Engine:
                     continue
                 j.update(state="running", speed=0)
                 self.active = j["id"]
-                self.persist()
+                try:
+                    self.persist()
+                except OSError:
+                    # No external side effect is allowed until "running" is durable.
+                    j.update(state="queued")
+                    self.active = None
+                    continue
             inhibitor = None
             status = "done"
             error = ""
@@ -678,8 +807,9 @@ class Engine:
                     self.tg.error = error
             finally:
                 if inhibitor:
-                    inhibitor.terminate()
-                    inhibitor.wait()
+                    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                        inhibitor.terminate()
+                        inhibitor.wait(timeout=5)
                 try:
                     self.lib.scan()
                 except Exception as e:
@@ -692,9 +822,14 @@ class Engine:
                         j.pop("rate",None)
                     j.update(state=status, error=error, speed=0)
                     j.pop("stop", None)
+                    try:
+                        self.persist()
+                    except OSError:
+                        if status in ("done", "cancelled"):
+                            self.pending_cleanup.append(j)
+                        continue
                     if status in ("done", "cancelled"):
                         self.cleanup(j)
-                    self.persist()
                     self.wake.set()
 
     async def run(self, j):
@@ -743,19 +878,19 @@ class Engine:
                     if action != "upload":
                         target = self.lib.target(r) / n
                 if action in ("copy", "collect"):
-                    import_copy(self.lib, loc, f, target, tmp, pulse)
+                    import_copy(self.lib, ident, loc, f, target, tmp, pulse)
                 elif action == "upload":
                     sha = upload_digest(self.lib, fs, loc, pulse)
                     if f["size"] > self.tg.limit:
                         space(self.temp, self.tg.limit)
-                    await self.tg.upload(client, n, f, r["day"], sha, pulse)
+                    parts = await self.tg.upload(client, n, f, r["day"], sha, pulse)
+                    self.lib.index_delivery(ident, parts)
                 elif action == "download":
                     proof = await download(self.tg, client, n, f, target, tmp, pulse)
-                    self.lib.remember("mac", target, proof)
+                    self.lib.installed(ident, "mac", target, proof)
                 j["done"].append(i)
                 with self.lock:
                     self.persist()
-                self.lib.scan()
 
     def deletion(self, ids, locations, desktop_receipt=False):
         if desktop_receipt:
@@ -786,7 +921,7 @@ class Engine:
         for ident in dict.fromkeys(ids):
             row = rows.get(ident)
             need(row and not row.get("conflict"), "Список изменился или есть конфликт имён")
-            for n, fs in row["files"].items():
+            for n, fs in sorted(row["files"].items()):
                 selected = [(l, f) for l, f in sorted(fs.items()) if l in locations]
                 if not selected:
                     continue
@@ -819,7 +954,7 @@ class Engine:
                 # A cached attachment or disconnected card never protects the final copy.
                 survivors = [
                     f
-                    for l, f in fs.items()
+                    for l, f in sorted(fs.items())
                     if l not in locations and f.get("path") and not f.get("offline")
                 ]
                 if (
@@ -843,7 +978,7 @@ class Engine:
 
     def plan(self, ids, locations, resume=None, desktop_receipt=False):
         with self.lock, self.lib.lock:
-            need(not self.deleting and not self.active, "Дождись остановки передачи")
+            need(not self.dirty and not self.deleting and not self.active, "Дождись остановки передачи")
             targets, last, detail, witnesses, receipt = self.deletion(ids, locations, desktop_receipt)
             now = time.monotonic()
             self.tokens = {k: v for k, v in self.tokens.items() if v["expires"] > now}
@@ -860,7 +995,7 @@ class Engine:
     def delete(self, token, answer, background=False):
         """Accept confirmation once. No destructive operation is replayed on launch."""
         with self.lock:
-            need(not self.deleting and not self.active, "Идёт передача. Дождись завершения.")
+            need(not self.dirty and not self.deleting and not self.active, "Идёт передача. Дождись завершения.")
             ticket = self.tokens.pop(token, None)
             need(ticket and time.monotonic() < ticket["expires"], "Подтверди удаление заново")
             challenge = "УДАЛИТЬ" if ticket["last"] else "ok"

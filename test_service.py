@@ -20,7 +20,7 @@ class ApiTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         e = self.engine = Mock()
         e.lock, e.lib.lock, e.tg.gate = threading.Lock(), threading.Lock(), threading.Lock()
-        e.active = e.deleting = e.tg.pending = False
+        e.active = e.deleting = e.tg.pending = e.dirty = False
         e.jobs = []
         e.lib.base = e.lib.root = self.root
         e.lib.view.return_value = {'items': []}
@@ -47,6 +47,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(r.getheader('Cache-Control'),'no-store')
         return json.loads(data) if 'json' in r.getheader('Content-Type') else data
 
+    def test_one_coherent_dashboard_snapshot(self):
+        def snapshot():
+            self.assertTrue(self.engine.lock.locked())
+            self.assertTrue(self.engine.lib.lock.locked())
+            return {"items":[]}
+        self.engine.lib.view.side_effect = snapshot
+        self.assertEqual(self.send('/state')['items'],[])
+        self.assertFalse(self.engine.lock.locked())
+        self.assertFalse(self.engine.lib.lock.locked())
+
     def test_interface_and_state(self):
         self.assertEqual(self.send('/health'),{'app':'DJI Library 2'})
         self.assertIn(server.TOKEN.encode(),self.send('/'))
@@ -63,6 +73,7 @@ class ApiTest(unittest.TestCase):
             self.send('/scan',{},403,**headers)
         self.send('/scan',b'',400)
         self.send('/scan',b'broken',400)
+        self.send('/scan',b'[]',400)
         self.send('/unknown',{},400)
         self.app.stopping = True
         self.send('/scan',{},400)

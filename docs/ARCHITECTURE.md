@@ -49,3 +49,11 @@ The Desktop observer is deliberately separated from deletion decisions. It canno
 Local checks bind a path and volume to the device, inode, length, modification time, change time and SHA-256 measured during transfer. The catalog keeps these records private. A completed ordered journal is usable only with a matching job, file version, source stamp and complete part set. Missing evidence blocks removal. The delete endpoint consumes a short-lived, single-use confirmation. It starts a separate service thread and returns immediately. The worker checks the saved receipt and current metadata, then advances the counter only after a successful removal. It never reads the media payload or persists a replayable delete command. Jobs waiting for space may resume after their own approved cleanup succeeds.
 
 Preserve the refusal to follow symlinks for media, revalidate metadata before committing a copy and keep the existing version usable on errors. Add generated fixtures for interrupted writes and partially delivered groups. Any new schema must remain readable by the previous release or include a tested backward migration.
+
+## Recovery boundaries
+
+A file installation adds its snapshot and the source digest to the catalog together. An import updates only the affected row. A full scan at the end of a worker run reconciles the index with the attached disks. A deletion always refreshes the inventory and compares a deterministic selection of files and surviving copies with the confirmed plan.
+
+The queue is written before work starts and before cleanup. If the write fails, the worker holds subsequent work and retries the journal. A failed interactive command restores the previous queue state. Cleanup is limited to job-specific temporary files and recorded attachments. Recovery cannot establish exactly-once delivery across a Telegram Desktop crash. Inspect pending albums in Saved Messages before resending.
+
+A partial legacy ZIP is usable only with its local checkpoint and unchanged message manifest. Recovery still checks the archive contents and CRC. A checkpoint cannot authorize deletion. An API receipt covers the exact message, document identity and digests. Reuse requires a fresh metadata lookup. The optional API and Desktop proof paths remain separate.

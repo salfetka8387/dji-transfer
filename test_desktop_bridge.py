@@ -27,6 +27,17 @@ class NativeBoundary(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_helper_temp_removed_after_unexpected_exit(self):
+        report = self.root/"directory"
+        self.helper.write_text('#!/bin/sh\ncat >/dev/null\nprintf "%s" "$TMPDIR" > "' + str(report) +
+                               '"\ntouch "$TMPDIR/test-image"\nexit 1\n')
+        self.assertFalse(desktop.native("check",self.names,self.names,self.job,lambda *_:None))
+        self.assertFalse(Path(report.read_text()).exists())
+
+    def test_inconclusive_writer_probe_is_not_a_finished_download(self):
+        self.launch.return_value = Mock(returncode=1,stderr=b'failed',stdout=b'')
+        self.assertTrue(desktop.is_writing(self.root/'media'))
+
     def test_partial_download_stops_on_focus_change(self):
         seen=desktop.native("download",self.names,self.names,self.job,lambda *_:None)
         self.assertEqual(seen,{self.names[0]})

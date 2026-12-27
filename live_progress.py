@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from collections import deque
+from collections import defaultdict, deque
 from storage import BASE, save, sig
 
 
@@ -27,7 +27,10 @@ def offsets(pid=None):
         if line.startswith('f'):
             pos = None
         if line.startswith(('o0t', 'o0x')):
-            pos = int(line[3:]) if line.startswith('o0t') else int(line[1:], 16)
+            try:
+                pos = int(line[3:]) if line.startswith('o0t') else int(line[1:], 16)
+            except ValueError:
+                pos = None
         if line.startswith('n/') and pos is not None:
             out[line[1:]] = max(pos, out.get(line[1:], 0))
     return out
@@ -40,7 +43,7 @@ class Rate:
 
     def update(self, now, value):
         h = self.history
-        if h and (now - h[-1][0] > 75 or value < h[-1][1]):
+        if h and (not 0 <= now - h[-1][0] <= 75 or value < h[-1][1]):
             h.clear()
             self.moved = None
         if h and h[-1][1] < value:
@@ -114,7 +117,12 @@ class Tracker:
         confirmed = sum(w for n, w in weights.items() if n in received)
         queued = sum(weights.values())
         done = {f for f in complete if set(byfile[f]) <= received}
-        ids = {allfiles[n]['record'] for n in selected}
+        by_record = defaultdict(list)
+        by_day = defaultdict(set)
+        for name in sizes:
+            by_record[allfiles[name]['record']].append(name)
+            by_day[allfiles[name]['day']].add(name)
+        ids = set(by_record)
         done_count = len(ids - {allfiles[n]['record'] for n in selected - done})
         prepared = set(cfg['initial'])
         for f in selected - prepared:
@@ -196,8 +204,7 @@ class Tracker:
                  for f in complete if all(on_disk(n) for n in byfile[f])}
         # Expose the per-record status without changing the library's verified locations.
         records = {}
-        for ident in ids:
-            members = [f for f in sizes if allfiles[f]['record'] == ident]
+        for ident, members in by_record.items():
             docs = [n for f in members for n in byfile[f]]
             ready = all(f in prepared for f in members)
             delivered = all(f in done for f in members)
@@ -214,11 +221,12 @@ class Tracker:
         result['waitingCheck'] = len(read_docs - received)
         result['pendingSend'] = len(manifest) - len(read_docs)
         result['toSend'] = len(ids) - result['sent']
-        assert sum(r['at'] for r in records.values()) == result['telegram']['at']
+        if sum(r['at'] for r in records.values()) != result['telegram']['at']:
+            raise ValueError('Inconsistent transfer totals')
         # Show only this run, ordered by day of capture (not Telegram message date).
         days = []
         for day in result['days']:
-            subset = {n for n in selected if allfiles[n]['day'] == day}
+            subset = by_day[day]
             recs = {allfiles[n]['record'] for n in subset}
             daily = dict(day=day, count=len(recs), size=sum(sizes[n] for n in subset),
                          sent=sum(records[i]['sent'] for i in recs),
@@ -226,7 +234,7 @@ class Tracker:
                          delivered=sum(records[i]['state']=='received' for i in recs),
                          prepared=len(recs - {allfiles[n]['record'] for n in subset-prepared}),
                          submitted=len(recs - {allfiles[n]['record'] for n in subset-complete}),
-                         confirmed=sum(w for n,w in weights.items() if n in received and original(n) in subset))
+                         confirmed=sum(weights[n] for f in subset for n in byfile[f] if n in received))
             daily['left'] = daily['size'] - daily['at']
             days.append(daily)
         result['daily'] = days
@@ -254,16 +262,26 @@ class Monitor:
             try:
                 cache = read(root / 'offsets-progress.json')
                 if cache['job'] == cfg['job'] and cache['names'] == cfg['names']:
-                    self.tracker.read_bytes = cache.get('byDocument', {})
+                    values = cache.get('byDocument', {})
+                    if isinstance(values, dict):
+                        self.tracker.read_bytes = {k:v for k,v in values.items() if type(v) is int and v >= 0}
                     for k, rate in self.tracker.rates.items():
                         pts = cache['history'][k]
-                        if pts and time.time() - pts[-1][0] <= 75:
+                        moved = cache['moved'][k]
+                        if (isinstance(pts, list) and pts and len(pts) <= 1024 and
+                            all(isinstance(p,list) and len(p)==2 and type(p[0]) in (int,float)
+                                and type(p[1]) is int and p[1] >= 0 for p in pts)
+                            and (moved is None or type(moved) in (int,float))
+                            and 0 <= time.time() - pts[-1][0] <= 75):
                             rate.history.extend(pts)
                             self.tracker.last[k] = pts[-1][1]
-                            rate.moved = cache['moved'][k]
+                            rate.moved = moved
             except (ValueError, KeyError, TypeError, OSError):
                 pass
-        s = read(root / cfg['journal'])
+        journal = (root / cfg['journal']).resolve()
+        if journal.parent != root:
+            raise ValueError('Outside scratch')
+        s = read(journal)
         active = s['status'] == 'active'
         def measure(*args):
             try:
@@ -284,7 +302,7 @@ class Monitor:
             except FileNotFoundError:
                 if not (self.base / 'ordered-progress.json').exists():
                     self.data = None
-            except (OSError, ValueError, TypeError, KeyError, IndexError):
+            except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError):
                 pass  # A missing or stale snapshot is explicitly marked in the UI.
             time.sleep(3 if self.data and self.data['active'] else 10)
 

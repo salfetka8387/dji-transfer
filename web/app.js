@@ -186,18 +186,27 @@ function notify(text) {
   toastTimer = setTimeout(() => ($('#toast').style.display = 'none'), 4300)
 }
 async function api(path, body) {
-  const r = await fetch(path, {
-    method: body ? 'POST' : 'GET',
-    headers: { 'X-DJI': token, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  if (r.status === 403) {
-    location.reload()
-    throw Error(t('Обновление страницы'))
+  // Bound read-only polling, including a stalled response body. Never
+  // automatically retry a mutation whose result we may not have received.
+  const poll = !body && path === '/state' ? new AbortController() : null
+  const timer = poll && setTimeout(() => poll.abort(), 15000)
+  try {
+    const r = await fetch(path, {
+      signal: poll?.signal,
+      method: body ? 'POST' : 'GET',
+      headers: { 'X-DJI': token, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (r.status === 403) {
+      location.reload()
+      throw Error(t('Обновление страницы'))
+    }
+    const j = await r.json()
+    if (!r.ok) throw Error(message(j.error) || t('Не удалось выполнить действие'))
+    return j
+  } finally {
+    if (poll) clearTimeout(timer)
   }
-  const j = await r.json()
-  if (!r.ok) throw Error(message(j.error) || t('Не удалось выполнить действие'))
-  return j
 }
 function nav(id, label, symbol, badge = '', v = '') {
   let active = view === id && (id !== 'trip' || trip === v)
@@ -874,7 +883,7 @@ function render(reset = false) {
   scope = state.items.filter(viewRows)
   sidebar()
   $('#removal').innerHTML = removalPanel(state.removal)
-  $('#notice').textContent = message(state.warning || state.tgError) || ''
+  $('#notice').textContent = message(state.queueError || state.warning || state.tgError) || ''
   if (view !== 'queue' && state.jobs.some((j) => j.state === 'waiting' && !j.live)) {
     $('#notice').insertAdjacentHTML(
       'beforeend',
@@ -919,6 +928,7 @@ async function reload(force = false) {
     }
     render()
   } catch (e) {
+    if (ticket !== pending) return
     $('#notice').textContent = t('Нет связи с DJI Transfer. Открой DJI на рабочем столе.')
     painted = ''
   }
@@ -1534,6 +1544,8 @@ poll()
 function translationCatalog() {
   // Russian source labels map to English and Simplified Chinese. Keep user data separate.
   return new Map([
+    ["Не удалось проверить открытые файлы Telegram. Повтори попытку.",["Could not check which files Telegram has open. Try again.","无法检查 Telegram 正在使用的文件。请重试。"]],
+    ["Не удалось сохранить очередь. Проверь место на Mac. Запись повторится автоматически.",["Could not save the queue. Check available space on your Mac. Saving will retry automatically.","无法保存队列。请检查 Mac 的可用空间。系统将自动重试。"]],
     ["Все файлы этой задачи скопированы с карты",["All files for this job have been copied from the card","此任务的所有文件已从存储卡复制完成"]],
     ["Удаление в Telegram Desktop",["Removal in Telegram Desktop","在 Telegram 桌面版中删除"]],
     ["Я удалил в Telegram",["I removed these in Telegram","我已在 Telegram 中删除"]],

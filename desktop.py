@@ -30,6 +30,8 @@ def transfer_path(n):
 
 def is_writing(path):
     status = subprocess.run(["/usr/sbin/lsof", "-Ffa", str(path)], capture_output=True, timeout=8)
+    if status.returncode and (status.returncode != 1 or status.stderr or status.stdout):
+        return True
     return any(line in (b"aw", b"au") for line in status.stdout.splitlines())
 
 
@@ -230,6 +232,7 @@ def native(action, names, anchors, j, pulse, sizes=None):
     """Use Saved Messages controls only. No application session files or clipboard."""
     import json
     import select
+    import tempfile
     from storage import folder
 
     need(action in ("download","tag","check") and names and len(names) == len(set(names))
@@ -240,12 +243,22 @@ def native(action, names, anchors, j, pulse, sizes=None):
     cmd = [helper_path()]
     if action != "check":
         subprocess.run(["/usr/bin/open", "-b", "com.tdesktop.Telegram"], check=True, timeout=10)
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          bufsize=0) as proc:
+    # The helper may be interrupted between capturing the window and removing
+    # its temporary image. Bound each invocation to a private parent directory.
+    with ExitStack() as stack:
+        temp = stack.enter_context(tempfile.TemporaryDirectory(prefix="dji-check-"))
+        proc = stack.enter_context(subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            bufsize=0, env=dict(os.environ, TMPDIR=temp)))
         complete = set()
         deadline = time.monotonic() + (100 if action=="check" else 180 + 10*len(names))
         try:
-            proc.stdin.write(json.dumps(params).encode())
+            payload = memoryview(json.dumps(params).encode())
+            while payload:
+                written = proc.stdin.write(payload)
+                if not written:
+                    raise BrokenPipeError()
+                payload = payload[written:]
             proc.stdin.close()
             while time.monotonic() < deadline:
                 pulse("Сохранение вложений" if action == "download" else "Метка 📺", len(complete),len(names))

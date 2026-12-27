@@ -56,3 +56,7 @@ Use the development environment. The coverage tool is optional for local runs an
 ```
 
 The dashboard test uses Node's built-in test runner. Run `.venv/bin/python -B scripts/check_day.py` on every change. The release checks exercise Russian, English and Simplified Chinese at eight dashboard widths, then check a scrollable file list and the confirmation dialog. Review the file counts with an incomplete group as well as a completed queue. A real Telegram receipt still requires a separate review in Saved Messages.
+
+## Measure batch import
+
+Run `.venv/bin/python -B scripts/benchmark.py --clips 80 --rounds 3` in the checkout. This offline benchmark imports 80 synthetic recordings and their LRF files into a temporary library with 400 other catalog entries. It verifies every output byte and reports the median elapsed time and full scan count. Compare the same script and settings on the same Mac. It measures catalog overhead with tiny files and cannot predict SD card or Telegram throughput.

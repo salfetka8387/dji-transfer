@@ -93,7 +93,7 @@ def available():
 
 
 def require_idle(engine):
-    require(not engine.deleting and not engine.active and not engine.tg.pending and
+    require(not getattr(engine, "dirty", False) and not engine.deleting and not engine.active and not engine.tg.pending and
             not engine.tg.gate.locked() and all(j["state"] in ("done", "cancelled")
                                                for j in engine.jobs),
             "Сначала заверши задачи и вход в Telegram. Обновление сохранит медиатеку.")
@@ -144,7 +144,10 @@ def swap(link, dest):
     require(not link.exists() or link.is_symlink(), "Refusing to replace an unmanaged path")
     tmp = BASE / ("link-" + uuid.uuid4().hex)
     tmp.symlink_to(dest)
-    tmp.replace(link)
+    try:
+        tmp.replace(link)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def activate(target):
@@ -183,7 +186,16 @@ def prepare(tag=None, offline=False):
         tag = max(releases(), key=numeric)
     numeric(tag)
     dest = BUILDS / tag
+    marker = dest / ".installing"
+    if (not offline and dest.is_dir() and not dest.is_symlink() and marker.is_file()
+            and not marker.is_symlink() and marker.read_text() == tag):
+        require(dest.resolve() == dest and dest not in (CURRENT.resolve(), PREVIOUS.resolve()),
+                "Refusing to move an installed build")
+        # A killed installer can leave an incomplete venv with absolute paths.
+        # Keep the interrupted tree and rebuild at the original version path.
+        dest.rename(BUILDS / (".incomplete-" + tag + "-" + uuid.uuid4().hex))
     if dest.exists():
+        require(not marker.exists(), "Incomplete release folder")
         require(dest.resolve() == dest and version(dest) == tag, "Damaged release folder")
         smoke(dest)
         return dest
@@ -192,6 +204,7 @@ def prepare(tag=None, offline=False):
     require(sha, "Unknown release tag")
     dest.mkdir(mode=0o700)
     try:
+        marker.write_text(tag)
         checkout(dest, tag, sha)
         (dest / "VERSION").write_text(tag + "\n")
         (dest / "COMMIT").write_text(sha + "\n")
@@ -199,6 +212,7 @@ def prepare(tag=None, offline=False):
         subprocess.run([python(dest), "-m", "pip", "install", "--disable-pip-version-check",
                         "-r", "requirements.txt"], cwd=dest, check=True, timeout=900)
         smoke(dest)
+        marker.unlink()
     except BaseException:
         shutil.rmtree(dest)
         raise
@@ -273,18 +287,30 @@ def switch(target):
         restart = running()
         if restart:
             require(CURRENT.is_symlink(), "Existing unmanaged app is running. Leave it untouched and quit it first.")
-            stop()
-        with lock("run.lock", 25):
-            old = activate(target)
+        old = CURRENT.resolve(strict=True) if CURRENT.is_symlink() else None
+        prior = PREVIOUS.resolve(strict=True) if PREVIOUS.is_symlink() else None
         if restart:
-            try:
+            stop()
+        try:
+            with lock("run.lock", 25):
+                activate(target)
+            if restart:
                 boot(target)
-            except Exception:
-                if old and old != target:
-                    with lock("run.lock", 10):
+        except Exception:
+            # Activation can fail between the two symlink replacements. Keep
+            # both rollback slots intact, including the very first update.
+            try:
+                with lock("run.lock", 10):
+                    if old and CURRENT.resolve() != old:
                         swap(CURRENT, old)
+                    if prior and PREVIOUS.resolve() != prior:
+                        swap(PREVIOUS, prior)
+                    elif not prior and PREVIOUS.is_symlink() and PREVIOUS.resolve() == old:
+                        PREVIOUS.unlink()
+            finally:
+                if restart and old and CURRENT.resolve() == old:
                     boot(old)
-                raise
+            raise
 
 
 def main():

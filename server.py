@@ -40,6 +40,9 @@ def monitor(lib, engine):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Do not retain a handler forever when a tab disconnects mid-request.
+    timeout = 20
+
     def log_message(self, *args):
         pass
 
@@ -86,7 +89,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, code=403)
         e = self.server.engine
         if self.path == "/state":
-            state = dict(**e.lib.view(), **e.view(), release=manage.version(), update=manage.status())
+            # Keep the same lock order as planning and controls. Never hold
+            # these locks across socket writes or update status I/O.
+            with e.lock, e.lib.lock:
+                state = dict(**e.lib.view(), **e.view())
+            state.update(release=manage.version(), update=manage.status())
             if e.lib.base == BASE:
                 live_progress.monitor.attach(state["jobs"])
             return self.reply(state)
@@ -102,7 +109,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers["Content-Length"])
             need(0 < size < 2**20, "Слишком большой запрос")
-            body = json.loads(self.rfile.read(size))
+            raw = self.rfile.read(size)
+            need(len(raw) == size, "Не удалось выполнить действие")
+            body = json.loads(raw)
+            need(isinstance(body, dict), "Не удалось выполнить действие")
             if self.path == "/versions":
                 result = self.dispatch(body)
             else:

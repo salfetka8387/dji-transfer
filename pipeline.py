@@ -4,6 +4,7 @@ import os
 import shutil
 import contextlib
 import time
+import tempfile
 import uuid
 import subprocess
 from pathlib import Path
@@ -159,6 +160,8 @@ def ensure_idle(engine,j):
     if not out.get("docs"):return
     names={str(staged_file(engine,j,d)) for d in out["docs"]}
     check_open=subprocess.run(["/usr/sbin/lsof","-nP","-c","Telegram","-Fn"],capture_output=True,timeout=10)
+    need(check_open.returncode == 0 or (check_open.returncode == 1 and not check_open.stdout
+         and not check_open.stderr), "Не удалось проверить открытые файлы Telegram. Повтори попытку.")
     need(not any(s[1:] in names for s in check_open.stdout.decode(errors="replace").splitlines() if s.startswith("n")),"Telegram ещё читает файлы. Дождись окончания загрузки всех вложений.")
 
 
@@ -345,7 +348,14 @@ def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch, cap=ALBUM_LI
         target = dest / name
         if not target.exists():
             if src == path:
-                shutil.copyfile(path, target)
+                # Never expose a half-copied attachment under its final name.
+                # link() is exclusive, including when target is a dangling link.
+                with tempfile.TemporaryDirectory(dir=dest) as work:
+                    pending = Path(work) / "copy"
+                    shutil.copyfile(path, pending)
+                    with pending.open("rb") as stream:
+                        os.fsync(stream.fileno())
+                    os.link(pending, target, follow_symlinks=False)
             else:
                 os.link(src, target, follow_symlinks=False)
         if src == path or not os.path.samefile(src, target):
@@ -373,16 +383,18 @@ def prepare_desktop(engine, j, ident, day, n, f, sha, pulse, batch, cap=ALBUM_LI
 
 def finish_desktop(engine, j, ident, group):
     with engine.lib.lock:
+        completed = []
         for i, (_, n, loc, version) in group:
             docs = delivered(j, ident, n)
             need(docs, "Не все вложения отправлены")
+            completed.extend(docs)
 
             def same_file(p):
                 return p["day"] == docs[0]["day"] and (p["name"] == n or p["name"].startswith(n + ".zip."))
 
             engine.lib.data["remote"] = [p for p in engine.lib.data["remote"] if not same_file(p)] + docs
         engine.lib.commit()
-        engine.lib.scan()
+        engine.lib.index_delivery(ident, completed)
         j["done"].extend(i for i, _ in group)
     engine.persist()
 
@@ -457,8 +469,18 @@ async def run(engine, j, pulse):
                      record=group[0][1][1])
             pulse("Проверка свободного места", 0, 0)
             with lib.lock:
-                for i, (_, n, loc, version) in group:
-                    f = lib.rows.get(ident, {}).get("files", {}).get(n, {}).get(loc, {})
+                for pos, (i, (_, n, loc, version)) in enumerate(group):
+                    variants = lib.rows.get(ident, {}).get("files", {}).get(n, {})
+                    f = variants.get(loc, {})
+                    if is_upload and loc.startswith("sd") and (not f or f.get("offline")):
+                        # A job can span several albums. After a remount/restart
+                        # only its own exact, previously verified copy may take over.
+                        mac = variants.get("mac")
+                        need(mac and key(mac) == j.get("createdFiles", {}).get(ident, {}).get(n)
+                             and lib.known_sha("mac", mac), "Локальная копия изменилась")
+                        check(mac)
+                        f, loc, version = mac, "mac", fingerprint(mac, "mac")
+                        group[pos] = (i, [ident, n, loc, version])
                     need(
                         f and fingerprint(f, loc) == version,
                         "Источник отключён или изменился. Повтори выбор.",
@@ -515,25 +537,16 @@ async def run(engine, j, pulse):
                         else:
                             adapter = desktop.DesktopSource()
                             proof = await download(adapter, adapter, n, desktop_file, target, tmp, pulse)
-                    lib.remember("export" if action == "dayrestore" else "mac", target, proof)
+                    lib.installed(ident, "export" if action == "dayrestore" else "mac", target, proof)
                 else:
                     existed = target.exists()
-                    import_copy(lib, loc, f, target, tmp, pulse)
-                    if not existed:
-                        st = sig(target)
-                        j.setdefault("createdFiles", {}).setdefault(ident, {})[n] = key(
-                            dict(path=str(target), sig=st, size=st[2])
-                        )
+                    version = import_copy(lib, ident, loc, f, target, tmp, pulse)
+                    if not existed and is_upload:
+                        j.setdefault("createdFiles", {}).setdefault(ident, {})[n] = version
                         engine.persist()
-                if action == "dayrestore":
-                    with lib.lock:
-                        lib.data.setdefault("exports", {})[str(target)] = dict(
-                            sig=sig(target), name=n, day=r["day"])
-                        lib.commit()
                 if not is_upload:
                     j["done"].append(i)
                     engine.persist()
-                lib.scan()
             if is_upload:
                 batch = []
                 with lib.lock:
@@ -549,10 +562,10 @@ async def run(engine, j, pulse):
                             need(key(f) == j["createdFiles"][ident][n], "Локальная копия изменилась")
                     sha = upload_digest(lib, v, local, pulse)
                     if client:
-                        await engine.tg.upload(client, n, f, r["day"], sha, pulse)
+                        parts = await engine.tg.upload(client, n, f, r["day"], sha, pulse)
+                        lib.index_delivery(ident, parts)
                         j["done"].append(i)
                         engine.persist()
-                        lib.scan()
                     else:
                         prepare_desktop(engine, j, ident, r["day"], n, f, sha, pulse, batch, cap)
                 if not client:
@@ -576,10 +589,20 @@ def job_progress(j, readings=None):
     docs = [d for a in albums for d in a["docs"]]
     measured = readings or {}
     by_source = {}
-    for part in docs + list(j.get("verifiedParts", {}).values()):
-        value = part["size"] if part.get("desktopConfirmed") or part.get("desktopVerified") else min(
-            part["size"], measured.get(part["name"], 0))
+    seen = set()
+    # During handoff an attachment may still appear in both collections.
+    # Prefer a receipt and count its byte range exactly once. Incomplete old
+    # staging metadata is never a reason to increase the displayed progress.
+    for part in list(j.get("verifiedParts", {}).values()) + docs:
+        if not all(part.get(field) for field in ("name", "record", "file", "size")):
+            continue
         k = part["record"], part["file"]
+        identity = (k, part["name"])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        value = part["size"] if part.get("desktopConfirmed") or part.get("desktopVerified") else min(
+            part["size"], max(0, measured.get(part["name"], 0)))
         by_source[k] = by_source.get(k, 0) + value
     days = {}
     card = 0

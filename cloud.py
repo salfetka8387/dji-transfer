@@ -210,7 +210,9 @@ class Cloud:
         for i in range(0, len(ids), 80):
             batch = ids[i : i + 80]
             await client.delete_messages("me", batch, revoke=True)
-            need(not any(await client.get_messages("me", ids=batch)), "Telegram не подтвердил удаление")
+            remaining = await client.get_messages("me", ids=batch)
+            need(len(remaining) == len(batch) and all(m is None for m in remaining),
+                 "Telegram не подтвердил удаление")
             with self.lib.lock:
                 self.lib.data["remote"] = [d for d in self.lib.data["remote"] if d.get("id") not in batch]
                 self.lib.commit()
@@ -225,10 +227,15 @@ class Cloud:
                 len(prior) == 1
                 and prior[0].get("partsha") == partsha
                 and prior[0].get("sha") == sha
-                and prior[0].get("last") == last,
+                and prior[0].get("last") == last
+                and prior[0].get("index") == number
+                and prior[0].get("original") == size
+                and prior[0]["size"] == path.stat().st_size,
                 "В «Избранном» уже есть другой файл с этим именем",
             )
             msg = (await self.fetch(client, prior))[0]
+            if self.lib.data.get("receipts", {}).get(str(msg.id)) == key(prior[0]):
+                return
         else:
             uploaded = await client.upload_file(
                 str(path),
@@ -286,6 +293,14 @@ class Cloud:
                 all(d.get("sha") == sha for d in existing),
                 "Файл уже есть в Telegram или имеет то же имя. Обнови каталог.",
             )
+            # A full set of digest receipts can skip repacking and rereading
+            # the media, but still has to match every live Saved Message.
+            groups = list(self.lib.grouped_remote(existing))
+            if len(groups) == 1 and groups[0][:2] == (day, n) and groups[0][2]["verified"] and (
+                    groups[0][2]["size"] == size):
+                await self.fetch(client, existing)
+                check(f)
+                return existing
         limit = volume_bytes(size, self.limit)
         if size <= limit:
             need(not any(d["name"] != n for d in existing), "Изменился размер тома Telegram")
@@ -304,6 +319,7 @@ class Cloud:
             if d["day"] == day and (d["name"] == n or d["name"].startswith(n + ".zip."))
         ]
         await self.fetch(client, parts)
+        return parts
 
 
 def split_zip(path, name, limit, base, pulse):
@@ -350,7 +366,7 @@ def split_zip(path, name, limit, base, pulse):
         while True:
             i += 1
             digest = hashlib.sha256()
-            with tempfile.NamedTemporaryFile(dir=base, prefix=".upload-") as f:
+            with tempfile.NamedTemporaryFile(dir=base, prefix=".upload-dji-zip-") as f:
                 total = 0
                 while total < limit:
                     if not buf:

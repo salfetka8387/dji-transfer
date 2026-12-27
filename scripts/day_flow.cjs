@@ -49,6 +49,16 @@ assert(fs.existsSync(path.join(camera,name)))
     for (const code of ['en','zh','ru']) {
       await language(code)
       const [remove, confirm, locked] = labels[code]
+      const warning = await page.evaluate(() => {
+        const previous = state.queueError
+        state.queueError = 'Не удалось сохранить очередь. Проверь место на Mac. Запись повторится автоматически.'
+        render()
+        const text = document.querySelector('#notice').textContent
+        state.queueError = previous
+        render()
+        return text
+      })
+      assert(warning.includes({ru:'сохранить очередь',en:'save the queue',zh:'保存队列'}[code]))
       for (const k of ['mac','sd']) {
         await loc(k).click()
         assert.equal(await act('planDay').innerText(),remove)
