@@ -40,3 +40,15 @@ Prioritize issues, provide anonymized filename patterns and approximate sizes, c
 ## Community expectations
 
 Be specific, kind and respectful of the people whose footage might appear in a report. Keep reviews about the change. Respect privacy requests immediately. See [security guidance](SECURITY.md). The repository is public for review and collaboration. No open-source license has been selected. Please discuss redistribution and licensing with the owner before contributing substantial third-party material.
+
+## Measure test coverage
+
+Use the development environment. The coverage tool is optional for local runs and is never installed in the app.
+
+```sh
+.venv/bin/python -m pip install coverage==7.10.7
+.venv/bin/python -B -m coverage run --branch --source=. --omit=".venv/*,tests/*,test_*.py,scripts/*" -m unittest discover
+.venv/bin/python -m coverage report -m
+```
+
+The dashboard test uses Node's built-in test runner. The optional browser pass checks all three languages at eight viewport widths. Review the file counts with an incomplete group as well as a completed queue. A real Telegram receipt still requires a separate review in Saved Messages.

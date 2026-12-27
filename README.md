@@ -12,7 +12,7 @@
 
 You finish a day of shooting with a full card, a few clips on your Mac and a folder of split archives in Telegram. **Which recordings still need a backup?** DJI Transfer puts the card, your Mac and Telegram Saved Messages on the same row. Open a shooting day and follow one recording from the camera to its last archive part.
 
-Built for macOS. Choose **English, 简体中文 or Русский** in the upper-right corner. Each browser remembers its own choice. This is an independent community project, unaffiliated with DJI or Telegram.
+Built for macOS. Choose **English, 简体中文 or Русский** using the round flag in the upper-right corner. Each browser remembers its own choice. This is an independent community project, unaffiliated with DJI or Telegram.
 
 **Designed for Telegram Premium.** DJI Transfer caps each outgoing file at **3.9 GB** (3,900,000,000 bytes). Larger recordings are split into ZIP volumes targeting 3.8 GB, with a smaller final volume when necessary. This is the app’s cap. Your Telegram account must support the selected sizes.
 

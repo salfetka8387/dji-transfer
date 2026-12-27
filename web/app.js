@@ -74,7 +74,13 @@ const icon = (name, cls = '') =>
 const art = (i) =>
   `<svg class="art" viewBox="0 0 60 50" aria-hidden="true"><defs><linearGradient x2="0" y2="1" id="b${i}"><stop stop-color="#84d5ff"/><stop offset="1" stop-color="#369ced"/></linearGradient></defs><path d="M2 9Q2 4 7 4H21Q24 4 27 8L29 10H53Q58 10 58 15V39Q58 45 51 45H8Q2 45 2 39Z" fill="#2a98e9"/><rect x="5" y="12" width="50" height="27" rx="3" fill="#eaf9ff"/><rect x="2" y="15" width="56" height="31" rx="5" fill="url(#b${i})" stroke="#268fea" stroke-width=".45"/><path d="M5 16H55" stroke="#b4ecff" stroke-linecap="round"/></svg>`
 document.querySelectorAll('[data-icon]').forEach((x) => (x.innerHTML = icon(x.dataset.icon)))
-if (innerWidth <= 990) document.body.classList.add('hide')
+const compactNav = matchMedia('(max-width: 990px)')
+let wideNavHidden = false
+function syncNavigation() {
+  document.body.classList.toggle('hide',compactNav.matches || wideNavHidden)
+}
+compactNav.addEventListener('change',syncNavigation)
+syncNavigation()
 const esc = (s) =>
   String(s ?? '')
     .replaceAll('&', '&amp;')
@@ -308,6 +314,7 @@ function dayCounts(rows, jobs, drives) {
 function locationStrip(rows) {
   const c = dayCounts(rows, state.jobs, state.drives)
   const columns = [['sd',t('Карта')],['mac','Mac'],['tg','Telegram']]
+  const visible = key => key === 'tg' && c.cached ? '≈' + (c.tg+c.cached) : c[key]
   const notes = []
   if (c.temp) notes.push(t('Временно на Mac') + ' · ' + c.temp + (c.zip ? ' (' + c.zip + ' ' + t('в ZIP') + ')' : ''))
   if (c.cached) notes.push(t('Список Telegram') + ' · ' + c.cached)
@@ -315,7 +322,7 @@ function locationStrip(rows) {
   return `<div class="day-files"><span>${t('Файлы')}</span><span>${groupSize(rows)}</span></div>
     <div class="locations">${columns.map(([key,name]) =>
       `<span class="location-count ${c[key] ? 'present' : ''}" data-location="${key}">
-        <span>${icon(key)}${name}</span><b>${c[key]}<small>/${c.total}</small></b>
+        <span>${icon(key)}${name}</span><b>${visible(key)}<small>/${c.total}</small></b>
       </span>`).join('')}</div>${notes.map(n=>'<div class="temp-files">'+n+'</div>').join('')}`
 }
 
@@ -990,7 +997,10 @@ async function doAction(a, v) {
     notify(t('Готовлю') + ' '+v+t('. Приложение перезапустится после проверки.'))
     return
   }
-  if (a === 'sidebar') document.body.classList.toggle('hide')
+  if (a === 'sidebar') {
+    const hidden = document.body.classList.toggle('hide')
+    if (!compactNav.matches) wideNavHidden = hidden
+  }
   if (a === 'nav' || a === 'queue') switchView(v || 'queue')
   if (a === 'goTrip') {
     trip = v

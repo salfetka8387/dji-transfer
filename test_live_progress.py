@@ -135,3 +135,33 @@ class LiveTest(TestCase):
             (a/lrf).unlink()
             (b/lrf).unlink()
             self.assertFalse(view()['localFiles'])
+
+    def test_restart_snapshot_and_offline_camera(self):
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            root=base/'scratch'/'demo'
+            root.mkdir(parents=True)
+            cfg=dict(job='j',folder='demo',journal='journal.json',names=['A.JPG'],parts={'A.JPG':1},
+                     initial=['A.JPG'],reader=1)
+            session=dict(job='j',entries=[dict(n='A.JPG',size=5,day='01',record='a')],
+                         batches=[dict(group='send1',names=['A.JPG'])],status='active',confirmed=[])
+            save(base/'ordered-progress.json',cfg)
+            save(root/'journal.json',session)
+            save(root/'send1.json',[dict(name='A.JPG',stamp=[1,1,5])])
+            with patch('live_progress.offsets',return_value={str(root/'send1'/'A.JPG'):3}):
+                Monitor(base).poll()
+            self.assertTrue((root/'offsets-progress.json').is_file())
+            m=Monitor(base)
+            with patch('live_progress.offsets',side_effect=OSError('paused')):
+                m.poll()
+            self.assertEqual(m.data['telegram']['left'],2)
+            self.assertFalse(m.data['records']['a']['localFiles'])
+            session.update(status='done',confirmed=['A.JPG'])
+            save(root/'journal.json',session)
+            with patch('live_progress.offsets',side_effect=AssertionError('must not read processes')):
+                m.poll()
+            self.assertTrue(m.data['finished'])
+            self.assertEqual(m.data['telegram']['left'],0)
+            save(base/'ordered-progress.json',dict(cfg,folder='..'))
+            with self.assertRaisesRegex(ValueError,'Outside'):
+                m.poll()

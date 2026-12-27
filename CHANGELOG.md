@@ -1,5 +1,11 @@
 # Release notes
 
+## A smaller language picker and a dashboard that fits · 0.1
+
+- Choose a language from a circular flag in the toolbar. Native keyboard selection and full language names remain available.
+- Resize the window without losing the rightmost day or leaving a sidebar over the library. Cached Telegram counts carry an approximation mark.
+- Exercise startup, account states, the loopback API, the transfer worker, staged copies and Git-based rollback with generated fixtures.
+
 ## File counts on every day · 0.1
 
 - See exact file counts on the camera card, Mac and Telegram, including zeroes. A clip and its LRF count as two files and one recording.

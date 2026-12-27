@@ -83,3 +83,95 @@ class Releases(unittest.TestCase):
         manage.launcher()
         exe = manage.APP/"Contents"/"MacOS"/"DJITransfer"
         self.assertIn("current", exe.read_text())
+
+    def test_local_git_checkout_preserves_exact_tree(self):
+        import subprocess
+        repo = self.root/'fixtures'
+        repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(['git','-c','user.name=Test','-c','user.email=sample@example.invalid',
+                                            '-c','commit.gpgsign=false','-c','tag.gpgsign=false',*args],cwd=repo)
+        git('init','-q')
+        for name in manage.RUNTIME:
+            path = repo / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(name)
+        (repo/'fixture-only.md').write_text('excluded from install')
+        git('add','.')
+        git('commit','-qm','fixture')
+        git('tag','v1.0.0')
+        sha = git('rev-parse','HEAD').decode().strip()
+        with patch.object(manage,'REPO',str(repo)):
+            self.assertEqual(manage.releases(),{'v1.0.0':sha})
+            dest = self.build('v1.0.0')
+            manage.checkout(dest,dest.name,sha)
+            self.assertFalse((dest/'fixture-only.md').exists())
+            for name in manage.RUNTIME:
+                self.assertEqual((dest/name).read_text(),name)
+            with self.assertRaisesRegex(ValueError,'changed'):
+                manage.checkout(dest,dest.name,'1'*40)
+
+    def test_cli_round_trip_and_offline_recovery(self):
+        import sys
+        old, new = 'v1.0.0','v1.0.1'
+        tags = {old:'a'*40, new:'b'*40}
+        def cmd(*args):
+            with patch.object(sys,'argv',['manage.py',*args]), patch('builtins.print'):
+                manage.main()
+        with patch('manage.sys.platform','darwin'), patch('manage.os.umask'), patch(
+                'manage.releases',return_value=tags) as refs, patch('manage.checkout'), patch(
+                'manage.subprocess.run') as run, patch('manage.running',return_value=False):
+            cmd('list')
+            with self.assertRaisesRegex(ValueError,'install'):
+                cmd('update')
+            cmd('install','--version',old)
+            self.assertEqual(manage.version(manage.CURRENT),old)
+            self.assertEqual(manage.status()['state'],'installed')
+            self.assertEqual(manage.available()['latest'],new)
+            cmd('update')
+            self.assertEqual(manage.version(manage.CURRENT),new)
+            self.assertEqual(manage.previous(),old)
+            self.assertEqual((manage.CURRENT/'COMMIT').read_text().strip(),tags[new])
+            self.assertGreaterEqual(run.call_count,6)
+            with self.assertRaisesRegex(ValueError,'rollback'):
+                cmd('update','--version',old)
+            self.assertEqual(manage.status()['state'],'failed')
+            refs.side_effect = OSError('offline')
+            self.assertIsNone(manage.available()['latest'])
+            refs.reset_mock()
+            cmd('rollback')
+            refs.assert_not_called()
+            self.assertEqual(manage.version(manage.CURRENT),old)
+            self.assertEqual(manage.previous(),new)
+
+    def test_status_request_and_launch_lock(self):
+        self.assertFalse(manage.status())
+        with patch.object(manage,'managed',return_value=True), patch.object(
+                manage,'version',return_value='v1.2.3'), patch('manage.subprocess.Popen') as spawn:
+            self.assertTrue(manage.request('update','v1.2.4')['started'])
+            self.assertEqual(spawn.call_args.args[0][-3:],['update','--version','v1.2.4'])
+            with self.assertRaises(ValueError):
+                manage.request('update','v1.0.0')
+            spawn.assert_called_once()
+        with patch('manage.running',return_value=True), self.assertRaisesRegex(ValueError,'unmanaged'):
+            manage.switch(self.build('v1.2.4'))
+
+    def test_loopback_stop_and_boot(self):
+        from io import BytesIO
+        with patch.object(manage.HTTP,'open',side_effect=[
+                BytesIO(b'{"app":"DJI Library 2"}'),OSError('closed'),
+                BytesIO(b'<meta name="token" content="example"/>'),BytesIO(b'{"stopping":true}')]) as http:
+            self.assertTrue(manage.running())
+            self.assertFalse(manage.running())
+            manage.stop()
+            request = http.call_args.args[0]
+            self.assertEqual(request.get_header('X-dji'),'example')
+            self.assertEqual(request.get_header('Origin'),manage.ORIGIN)
+        target = self.build('v1.2.4')
+        with patch('manage.subprocess.Popen') as child, patch('manage.running',return_value=True):
+            child.return_value.poll.return_value = None
+            manage.boot(target)
+            self.assertEqual(child.call_args.args[0][0],manage.python(target))
+            child.return_value.poll.return_value = 1
+            with self.assertRaises(RuntimeError):
+                manage.boot(target)

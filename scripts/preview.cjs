@@ -12,7 +12,7 @@ const assert = require('node:assert/strict')
     await page.goto('http://127.0.0.1:17847/')
     await page.getByRole('heading',{name:'North Coast'}).waitFor({timeout:90000})
     assert.equal(await page.locator('tbody tr').count(),6)
-    const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
+    page.setDefaultTimeout(4500); const expected = {ru:/Передано 2 из 6/, zh:/已传输 2 \/ 6/, en:/Sent 2 of 6/}
     for (const code of ['ru','zh','en']) {
       if (code!=='ru') {
         await Promise.all([page.waitForEvent('load'),page.locator('#language').selectOption(code)])
@@ -21,10 +21,13 @@ const assert = require('node:assert/strict')
       assert.match(await page.locator('.folder.chosen').innerText(),expected[code])
       assert.deepEqual(await page.locator('.folder.chosen .location-count b').allTextContents(),['12/12','6/12','4/12'])
       assert.equal(await page.locator('.location-count').count(),12)
-      for (const width of [700,990,1100,1240,1440]) {
+      assert.equal(await page.locator('.language-flag svg:visible').getAttribute('data-lang'),code)
+      assert.equal(await page.locator('#language').evaluate(e=>getComputedStyle(e).appearance),'none')
+      for (const width of [390,700,980,990,1024,1100,1240,1440]) {
         await page.setViewportSize({width,height:990})
         await page.waitForTimeout(300)
-        assert.deepEqual(await page.locator('.location-count,.locations').evaluateAll(elements=>
+        assert.equal(await page.locator('aside').isVisible(),width>990)
+        assert.deepEqual(await page.locator('.folder,.folders,.location-count,.locations,header').evaluateAll(elements=>
           elements.filter(e=>e.scrollWidth>e.clientWidth+2).map(e=>[innerWidth,e.clientWidth,e.scrollWidth,e.textContent.trim().slice(0,16)])),[])
       }
       const inspect=async(selector)=>{
