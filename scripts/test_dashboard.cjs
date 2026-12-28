@@ -141,3 +141,30 @@ test('a late polling error cannot obscure a newer dashboard',async()=>{
   await old
   assert.equal(notice.textContent,'')
 })
+
+test('a late removal plan cannot replace a different selection or reopen a closed dialog',async()=>{
+  const responses=[], shown=[]
+  const modal={open:true,querySelector:()=>footer}
+  let footer={isConnected:true}
+  const requestReview=require('node:vm').runInNewContext(
+    source.slice(source.indexOf('let plan, reviewId'), source.indexOf('function review()'))+
+      ';function review(){shown.push(plan.day)};requestReview',
+    {modal,shown,api:()=>new Promise((resolve,reject)=>responses.push({resolve,reject}))})
+  const old=requestReview('/plan',{},'old')
+  const next=requestReview('/plan',{},'new')
+  responses[1].resolve({})
+  await next
+  responses[0].resolve({})
+  await old
+  const closed=requestReview('/plan',{},'closed')
+  modal.open=false
+  responses[2].resolve({})
+  await closed
+  modal.open=true
+  const changed=requestReview('/desktop-removal',{},'changed')
+  footer.isConnected=false
+  footer={isConnected:true}
+  responses[3].reject(Error('expired'))
+  await changed
+  assert.deepEqual(shown,['new'])
+})

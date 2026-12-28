@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [Русский](CHANGELOG.ru.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 2026-12-28 · Clearer deletion confirmation and progress <!-- release: visible-delete-confirmation -->
+
+- Review which files will be deleted and from where. A late response can no longer replace a new selection. The confirmation field, errors and buttons stay visible as you scroll through the list.
+- When you delete the last copy, the button stays disabled until you type the exact word shown in your language. A Telegram Desktop delivery mark alone cannot guarantee recovery.
+- After confirmation, the dialog immediately shows that it is waiting for the local service. Reopen the dashboard to see how many files the service has deleted and the final result.
+- No data migration is required. Wait for all jobs to finish before updating or rolling back. A rollback cannot restore deleted files.
+
 ## 2026-12-28 · Codex setup on a new Mac <!-- release: codex-first-run -->
 
 - Open the project in Codex on another Mac. The English, Russian and Simplified Chinese setup guides cover first installation, existing jobs, updates and recovery.

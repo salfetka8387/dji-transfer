@@ -62,6 +62,7 @@ const glyphs = {
   video: 'M4 6h10q1 0 1 1v10q0 1-1 1H4q-2 0-2-2V8q0-2 2-2ZM15 10l6-4v12l-6-4',
   photo: 'M3 4h18v16H3ZM3 17l6-6 5 5 2-2 5 5M17 9a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z',
   close: 'M6 6l12 12M18 6 6 18',
+  warning: 'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4v.1',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   copy: 'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
   upload: 'M12 16V3m-5 5 5-5 5 5M3 15v5h18v-5',
@@ -841,12 +842,41 @@ function ops(rows, long = false) {
   )
 }
 async function submitRemoval(token,answer) {
-  const result=await api('/delete',{token,answer})
-  modal.close()
-  sel.clear()
-  state.deleting=true
-  state.removal=result.removal
-  $('#removal').innerHTML=removalPanel(result.removal)
+  // Replace the actions synchronously. A one-use confirmation cannot be retried.
+  const footer=modal.querySelector('footer')
+  const error=$('#err')
+  error.textContent=''
+  if ($('#answer')) $('#answer').readOnly=true
+  const waiting=t('Отправляю подтверждение…')
+  footer.innerHTML=`<div class="submitting" role="status">${waiting}
+    <div class="removal-bar" role="progressbar" aria-label="${waiting}"><i></i></div></div>`
+  let result
+  try {
+    result=await api('/delete',{token,answer})
+  } catch (e) {
+    const reason=e instanceof TypeError || e instanceof SyntaxError ?
+      t('Нет ответа от службы. Проверь статус на главной странице.') : e.message
+    if (footer.isConnected && modal.open) {
+      modal.querySelector('.delete-word')?.remove()
+      error.textContent=reason
+      footer.innerHTML=btn('close',t('Закрыть'),'','soft')
+      footer.querySelector('button').focus()
+    } else if (modal.open) {
+      modal.addEventListener('close',()=>notify(reason),{once:true})
+    } else notify(reason)
+    await reload(true)
+    return
+  }
+  if (footer.isConnected && modal.open) {
+    modal.close()
+    sel.clear()
+    // A poll may already have observed this removal while the POST was in flight.
+    if (state.removal?.id!==result.id) {
+      state.deleting=true
+      state.removal=result.removal
+      $('#removal').innerHTML=removalPanel(result.removal)
+    }
+  }
   await reload(true)
   clearTimeout(pollTimer)
   pollTimer=setTimeout(poll,350)
@@ -858,7 +888,8 @@ function removalPanel(job) {
   const percent=job.total ? Math.floor(100*job.removed/job.total) : 0
   const where=job.locations.map(loc).join(', ')
   const close=running?'':btn('dismissRemoval','','close','muted',job.id,t('Закрыть'))
-  const detail=job.error ? message(job.error) : running ? t('Можно закрыть окно. Удаление продолжится в фоне.') : ''
+  const detail=job.error ? message(job.error) : running && !job.desktopReceipt && !job.removed ?
+    t('Проверяю копии перед удалением…') : running ? t('Можно закрыть окно. Удаление продолжится в фоне.') : ''
   return `<section class="removal ${job.state}">
     <div class="between"><strong>${title}</strong><b>${percent}%</b>${close}</div>
     <div class="between"><span>${job.day ? date(job.day,true)+' · ' : ''}${esc(where)}</span>
@@ -934,8 +965,11 @@ async function reload(force = false) {
   }
 }
 
-function dialog(title, body, footer = '', after = '') {
-  modal.innerHTML = `<div class="between modal-head"><h2 id="mt">${esc(title)}</h2>${btn('close', '', 'close', 'muted', '', t('Закрыть'))}</div><div class="modal-body" tabindex="0" role="region" aria-labelledby="mt">${body}</div><div id="err" class="error" role="alert"></div>${footer ? '<footer>' + btn('close', t('Отмена'), '', 'soft') + footer + '</footer>' : ''}${after}`
+function dialog(title, body, footer = '', {after = '', intro = '', controls = ''} = {}) {
+  modal.innerHTML = `<div class="between modal-head"><h2 id="mt">${esc(title)}</h2>${btn('close', '', 'close', 'muted', '', t('Закрыть'))}</div>
+    ${intro}<div class="modal-body" tabindex="0" role="region" aria-labelledby="mt">${body}</div>
+    ${controls}<div id="err" class="error" role="alert"></div>
+    ${footer ? '<footer>' + btn('close', t('Отмена'), '', 'soft') + footer + '</footer>' : ''}${after}`
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
   modal.querySelector('.modal-body').scrollTop = 0
@@ -1014,7 +1048,7 @@ function telegramDialog() {
  <div class="actions">${btn('exportIndex',t('Сохранить список DJI'),'download','light')}
  ${btn('importIndex',t('Добавить список DJI'),'folder','soft')}<input hidden type="file" id="indexFile" accept=".json"></div>`,
     '',
-    btn('advanced', t('Настроить Telegram API'), '', 'blue small'),
+    {after:btn('advanced', t('Настроить Telegram API'), '', 'blue small')},
   )
 }
 function connect(step = state.telegram) {
@@ -1040,7 +1074,7 @@ function connect(step = state.telegram) {
     t('Подключить Telegram'),
     inputs,
     btn('login', step === 'start' ? t('Получить код') : t('Продолжить'), '', 'primary', step),
-    step !== 'start' ? btn('login', t('Начать заново'), '', 'blue', 'reset') : '',
+    {after:step !== 'start' ? btn('login', t('Начать заново'), '', 'blue', 'reset') : ''},
   )
 }
 function tripEdit() {
@@ -1179,24 +1213,72 @@ function chooseRemoval() {
     btn('plan', t('Удалить'), 'trash', 'danger'),
   )
 }
-let plan
+let plan, reviewId=0
+async function requestReview(path,body,day) {
+  const source=modal.querySelector('footer')
+  const id=++reviewId
+  const current=()=>modal.open && source.isConnected && id===reviewId
+  let preview
+  try {
+    preview=await api(path,body)
+  } catch (e) {
+    if (current()) throw e
+    return
+  }
+  // Never replace another selection with a late response.
+  if (!current()) return
+  plan={...preview,day}
+  review()
+}
 function review() {
-  const danger = plan.last.length > 0
-  let locations = unique(plan.detail.map((f) => loc(f.loc)))
-  dialog(
-    danger ? t('Подтверди удаление последней копии') : t('Удалить выбранные файлы?'),
-    `<p>${plan.day ? date(plan.day,true)+' · ':''}${esc(locations.join(' · '))} · ${plan.detail.length} · ${bytes(sum(plan.detail))}</p>
- ${danger ? `<p class="warn">${t('Для')} ${plan.last.length} ${t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')}</p>` : ''}
- <p>${t('Файлы будут удалены без корзины. Остальные копии сохранятся.')}</p>
- <div class="flow">${plan.detail
-   .map(
-     (f) =>
-       `<div class="file">${esc(f.name)}<small>${esc(f.path || t('Избранное ·') + ' ' + plural(f.count, t('вложение'), t('вложения'), t('вложений')))}</small>${f.kept?.length?'<small>'+t('Останется')+' · '+esc(f.kept.map(loc).join(', '))+'</small>':''}</div>`,
-   )
-   .join('')}</div>
- ${danger ? `<label>${t('Введи УДАЛИТЬ, чтобы подтвердить')}<input id="answer" autocomplete="off" spellcheck="false"></label>` : ''}`,
-    btn('confirmDelete', t('Подтвердить удаление'), 'trash', 'danger'),
-  )
+  const desktop=plan.desktopReceipt
+  const danger=plan.last.length>0
+  const locations=unique(plan.detail.map(f=>loc(f.loc)))
+  const names=desktop ? plan.detail.flatMap(f=>f.attachments) : []
+  const title=desktop ? t('Удаление в Telegram Desktop') :
+    danger ? t('Удаление последней копии') : t('Удалить выбранные файлы?')
+  const count=n=>plural(n,t('файл'),t('файла'),t('файлов'))
+  const scope=desktop ? t('Вложений в списке')+' · '+names.length :
+    count(plan.detail.length)+' · '+bytes(sum(plan.detail))
+  const notice=desktop ? t('Удали перечисленные вложения в «Избранном». Подтверди здесь только после удаления всей группы. DJI обновит список на этом Mac.') :
+    danger ? t('Файлы будут удалены без Корзины. Их можно потерять навсегда.') : t('Файлы будут удалены без корзины. Остальные копии сохранятся.')
+  const intro=`<div class="delete-summary">
+    <div class="between"><span>${esc(locations.join(' · '))}${plan.day?' · '+date(plan.day,true):''}</span><b>${scope}</b></div>
+    <div class="delete-warning" id="deleteWarning">${icon('warning')}<div>
+      ${danger?'<strong>'+t('Без другой подтверждённой копии')+' · '+count(plan.last.length)+'</strong>':''}
+      ${notice}</div></div></div>`
+  const files=desktop ? names.map(n=>`<div class="file">${esc(n)}</div>`) : plan.detail.map(f=>{
+    const path=f.path || t('Избранное ·')+' '+plural(f.count,t('вложение'),t('вложения'),t('вложений'))
+    // A Desktop listing alone cannot promise that the file can be restored.
+    const kept=(f.kept||[]).filter(l=>l!=='tg' || !danger)
+    const remaining=kept.length ? [t('Останется')+' · '+kept.map(loc).join(', ')] : []
+    if (danger && f.kept?.includes('tg')) remaining.push(t('В списке Telegram'))
+    return `<div class="file"><div class="between"><b>${esc(f.name)}</b><span>${bytes(f.size,2)}</span></div>
+      <small>${esc(path)}</small>${remaining.length?'<small>'+esc(remaining.join(' · '))+'</small>':''}</div>`
+  })
+  const word=t('УДАЛИТЬ')
+  const prompt=t('Введи УДАЛИТЬ, чтобы подтвердить')
+  const controls=danger ? `<label class="delete-word">
+    <span>${prompt.replace(word,'<b>'+word+'</b>')}</span>
+    <span class="word-entry"><input id="answer" autocomplete="off" spellcheck="false" required
+      aria-describedby="deleteWarning err">${icon('check')}</span></label>` : ''
+  const buttons=desktop ? btn('desktop',t('Открыть Telegram'),'tg','soft')+btn('confirmReport',t('Я удалил в Telegram'),'check','danger') :
+    btn('confirmDelete',t('Подтвердить удаление'),'trash','danger')
+  dialog(title,files.join(''),buttons,{intro,controls})
+  if (!danger) return
+  const input=$('#answer')
+  const confirm=modal.querySelector('footer .danger')
+  input.oninput=()=>{
+    if (input.readOnly) return
+    confirm.disabled=input.value!==word
+    confirm.title=confirm.disabled ? prompt : ''
+    const mismatch=!word.startsWith(input.value)
+    input.setAttribute('aria-invalid',String(mismatch))
+    $('#err').textContent=mismatch ? t('Введи слово УДАЛИТЬ') : ''
+    input.parentElement.classList.toggle('matched',!confirm.disabled)
+  }
+  input.oninput()
+  input.focus({preventScroll:true})
 }
 function switchView(v) {
   view = v
@@ -1239,32 +1321,14 @@ async function doAction(a, v) {
   if (a === 'reportRemoval') {
     const rows=dayItems(v)
     if (!removalReady(rows)) throw Error(removalReason(rows))
-    plan=await api('/desktop-removal',{ids:rows.map(r=>r.id)})
-    plan.day=v
-    const danger=plan.last.length>0
-    const names=plan.detail.flatMap(f=>f.attachments)
-    dialog(t('Удаление в Telegram Desktop'),
-      '<p><b>'+date(v,true)+' · '+t('Вложений в списке')+' · '+names.length+'</b></p>'+
-      (danger?'<p class="warn">'+t('Для')+' '+plan.last.length+' '+t('из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.')+'</p>':'')+
-      '<p>'+t('Удали перечисленные вложения в «Избранном». Подтверди здесь только после удаления всей группы. DJI обновит список на этом Mac.')+'</p>'+
-      '<div class="flow">'+names.map(n=>'<div class="file">'+esc(n)+'</div>').join('')+'</div>'+
-      (danger?'<label>'+t('Введи УДАЛИТЬ, чтобы подтвердить')+'<input id="answer" autocomplete="off" spellcheck="false"></label>':''),
-      btn('desktop',t('Открыть Telegram'),'tg','soft')+btn('confirmReport',t('Я удалил в Telegram'),'check','danger'))
-  }
-  if (a === 'confirmReport') {
-    if (!plan?.desktopReceipt) throw Error(t('Проверь список заново'))
-    if (plan.last.length && $('#answer')?.value!==t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
-    await submitRemoval(plan.token,'desktop-removed:'+(plan.last.length?'УДАЛИТЬ':'ok'))
+    return requestReview('/desktop-removal',{ids:rows.map(r=>r.id)},v)
   }
   if (a === 'planDay') {
     const [d,l]=v.split('|')
     const rows=dayItems(d)
     if(!removalReady(rows)) throw Error(removalReason(rows))
     const ids=rows.map(r=>r.id)
-    plan=await api('/plan',{locations:[l],ids})
-    plan.day=d
-    review()
-    return
+    return requestReview('/plan',{locations:[l],ids},d)
   }
   if (a === 'versions') return versions()
   if (a === 'update' || a === 'rollback') {
@@ -1379,13 +1443,13 @@ async function doAction(a, v) {
     if(!removalReady(selected())) throw Error(removalReason(selected()))
     const locations = [...modal.querySelectorAll('input:checked')].map((f) => f.value)
     if (!locations.length) throw Error(t('Отметь хотя бы одно место'))
-    plan = await api('/plan', { locations, ids: [...sel] })
-    review()
+    return requestReview('/plan',{locations,ids:[...sel]})
   }
-  if (a === 'confirmDelete') {
-    const answer = $('#answer')?.value || 'ok'
-    if (plan.last.length && answer !== t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
-    await submitRemoval(plan.token,plan.last.length ? 'УДАЛИТЬ' : answer)
+  if (a === 'confirmDelete' || a === 'confirmReport') {
+    if (!plan || plan.desktopReceipt!==(a==='confirmReport')) throw Error(t('Проверь список заново'))
+    if (plan.last.length && $('#answer')?.value!==t('УДАЛИТЬ')) throw Error(t('Введи слово УДАЛИТЬ'))
+    const answer=plan.last.length ? 'УДАЛИТЬ' : 'ok'
+    await submitRemoval(plan.token,plan.desktopReceipt ? 'desktop-removed:'+answer : answer)
   }
   if (a === 'dismissRemoval') {
     await api('/dismiss-removal',{id:v})
@@ -1891,10 +1955,13 @@ function translationCatalog() {
     ["Файлы из проекта монтажа", ["Editing project files", "剪辑项目文件"]],
     ["Управляй удалением в Telegram Desktop", ["Manage removal in Telegram Desktop", "请在 Telegram 桌面版中管理删除操作"]],
     ["Подключи носитель", ["Connect the drive", "连接存储设备"]],
-    ["Подтверди удаление последней копии", ["Confirm last-copy deletion", "确认删除最后一份副本"]],
+    ["Удаление последней копии", ["Delete the last copy?", "删除最后一份副本？"]],
+    ["Без другой подтверждённой копии", ["No other verified copy", "没有其他已核对的完整副本"]],
+    ["Файлы будут удалены без Корзины. Их можно потерять навсегда.", ["Files will bypass the Trash and may be lost forever.", "文件将被直接删除，不会移入废纸篓，可能永久丢失。"]],
+    ["В списке Telegram", ["Listed in Telegram", "已列入 Telegram 清单"]],
+    ["Отправляю подтверждение…", ["Sending confirmation…", "正在提交确认…"]],
+    ["Нет ответа от службы. Проверь статус на главной странице.", ["No response from the service. Check the dashboard for the result.", "本地服务未响应。请在主界面查看结果。"]],
     ["Удалить выбранные файлы?", ["Delete selected files?", "删除所选文件？"]],
-    ["Для", ["For", "有"]],
-    ["из выбранных файлов не подтверждена другая полная копия. Их можно потерять навсегда.", ["selected files, no other complete copy is confirmed. They may be lost permanently.", "个所选文件没有其他已确认的完整副本，可能会永久丢失。"]],
     ["Введи УДАЛИТЬ, чтобы подтвердить", ["Type DELETE to confirm", "输入“删除”以确认"]],
     ["Файлы будут удалены без корзины. Перед удалением приложение ещё раз проверит копии.", ["Files will be deleted permanently, bypassing the Trash. The app will recheck copies first.", "文件将被永久删除，不会移入废纸篓。应用会先重新核对副本。"]],
     ["Далее", ["Next", "下一步"]],

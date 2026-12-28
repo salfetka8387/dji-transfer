@@ -66,11 +66,18 @@ Choose **Download day** below the Telegram count. Check the day, number of avail
 - **Connected API** · After indexing Saved Messages, the queue can fetch the documents directly. It keeps sidecars and checks stored digests when available.
 - **Existing edits** · A different file at the destination stops that restore. The queue preserves downloaded parts and existing output.
 
-**Delivered** and **Checked** count original files, including LRF sidecars. A day with 22 videos and 22 LRF files has 44 files. Acknowledging delivery alone leaves deletion locked. Once all selected files pass verification, choose **Delete**, review the list and confirm. The last-copy word appears in the same dialog.
+## Review and delete copies
 
-**Verify during upload.** DJI saves the content hash and local file identity together. In Telegram Desktop, compare names, displayed sizes, groups and delivery marks in Saved Messages using the upload checklist. Use the independent download option for a byte comparison. The connected API performs a byte check during upload. When removing copies, DJI validates the saved evidence without reading the footage again. Closing the browser leaves the local service running. Reopen DJI to see the count, percentage and outcome. Keep the Mac awake and the selected drive attached until completion.
+**Delivered** and **Checked** count original files, including LRF sidecars. A day with 22 videos and 22 LRF files has 44 files. Deletion stays locked until every selected file passes verification. A Telegram Desktop delivery mark alone cannot guarantee recovery.
 
-Click any day’s card, Mac or Telegram count to inspect the location. A separate review lists names and remaining copies. Mac library, Downloads, temporary files and editing folders can be selected independently. A last copy needs typed confirmation. For Desktop-only messages, finish removal inside Telegram. Direct Telegram deletion requires an authenticated API index.
+**Verify during upload.** DJI saves the content hash and local file identity together. In Telegram Desktop, compare names, displayed sizes, groups and delivery marks in Saved Messages using the upload checklist. Use the independent download option for a byte comparison. The connected API performs a byte check during upload. When removing copies, DJI validates the saved evidence without reading the footage again.
+
+On the day card, click the file count for the memory card, Mac or Telegram. You can select the Mac library, Downloads, temporary files and editing folders separately.
+
+1. Choose **Delete** and check which files will be removed and which copies will remain. The confirmation field and buttons stay visible as you scroll. If DJI cannot confirm another full copy, type the word exactly as shown (**DELETE** in English) to enable **Confirm deletion**.
+2. Click **Confirm deletion**. The dialog shows that DJI is waiting for the local service. Once the service accepts the request, you can close the tab. Reopen the dashboard to see the number of files deleted, the percentage and the result. Keep the Mac awake and the selected drive attached until completion.
+
+For Desktop-only messages, finish removal inside Telegram. Direct Telegram deletion requires an authenticated API index.
 
 ## From card to archive
 
